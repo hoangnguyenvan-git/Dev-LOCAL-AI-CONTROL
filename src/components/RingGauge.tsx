@@ -3,8 +3,10 @@ import { useId } from "react";
 import { STRINGS } from "../lib/i18n";
 import {
   formatCountdown,
+  formatDisplayPercent,
   getStatusTier,
   type AppSettings,
+  type DisplayMode,
   type EffectiveWindowState,
 } from "../lib/types";
 
@@ -12,6 +14,7 @@ interface RingGaugeProps {
   title: string;
   windowState: EffectiveWindowState;
   settings: AppSettings;
+  displayMode: DisplayMode;
 }
 
 const TIER_COLORS = {
@@ -35,7 +38,7 @@ const TIER_COLORS = {
   },
 } as const;
 
-export function RingGauge({ title, windowState, settings }: RingGaugeProps) {
+export function RingGauge({ title, windowState, settings, displayMode }: RingGaugeProps) {
   const gradId = useId();
   const shouldReduceMotion = useReducedMotion();
 
@@ -44,10 +47,11 @@ export function RingGauge({ title, windowState, settings }: RingGaugeProps) {
   const radius = (size - stroke) / 2;
   const circumference = 2 * Math.PI * radius;
 
-  const pct = windowState.hasData ? Math.min(100, Math.max(0, windowState.usedPercent)) : 0;
-  const dashOffset = circumference - (pct / 100) * circumference;
+  const usedPct = windowState.hasData ? Math.min(100, Math.max(0, windowState.usedPercent)) : 0;
+  const shownPct = windowState.hasData ? formatDisplayPercent(usedPct, displayMode) : 0;
+  const dashOffset = circumference - (shownPct / 100) * circumference;
 
-  const tier = getStatusTier(pct, settings);
+  const tier = getStatusTier(usedPct, settings);
   const palette = TIER_COLORS[tier];
 
   return (
@@ -84,14 +88,14 @@ export function RingGauge({ title, windowState, settings }: RingGaugeProps) {
               strokeWidth={stroke}
               strokeLinecap="round"
               strokeDasharray={circumference}
-              initial={false}
+              initial={{ strokeDashoffset: circumference }}
               animate={{ strokeDashoffset: dashOffset }}
               transition={
                 shouldReduceMotion
                   ? { duration: 0 }
-                  : { type: "spring", stiffness: 110, damping: 20 }
+                  : { type: "spring", stiffness: 100, damping: 18 }
               }
-              className={palette.glow}
+              className={`animate-ring-breathe ${palette.glow}`}
             />
           )}
         </svg>
@@ -102,9 +106,13 @@ export function RingGauge({ title, windowState, settings }: RingGaugeProps) {
               windowState.hasData ? palette.text : "text-slate-400"
             }`}
           >
-            {windowState.hasData ? `${pct.toFixed(pct % 1 === 0 ? 0 : 1)}%` : "--"}
+            {windowState.hasData
+              ? `${shownPct.toFixed(shownPct % 1 === 0 ? 0 : 1)}%`
+              : "--"}
           </span>
-          <span className="text-xs font-medium text-slate-500">đã dùng</span>
+          <span className="text-xs font-medium text-slate-500">
+            {displayMode === "remaining" ? "còn lại" : "đã dùng"}
+          </span>
         </div>
       </div>
 

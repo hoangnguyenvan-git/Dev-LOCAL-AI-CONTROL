@@ -3,16 +3,19 @@ import { AlertTriangle, Plus, ScanSearch, Sparkles } from "lucide-react";
 import { STRINGS } from "../lib/i18n";
 import {
   formatCountdown,
+  formatDisplayPercent,
   getEffectiveWindow,
   type AccentTheme,
   type AccountStatus,
   type BestAccountChoice,
+  type DisplayMode,
 } from "../lib/types";
 
 interface BestAccountBannerProps {
   statuses: AccountStatus[];
   bestChoice: BestAccountChoice | null;
   accentTheme: AccentTheme;
+  displayMode: DisplayMode;
   nowUnix: number;
   onAddAccount: () => void;
   onAutoDiscover: () => void;
@@ -28,6 +31,7 @@ export function BestAccountBanner({
   statuses,
   bestChoice,
   accentTheme,
+  displayMode,
   nowUnix,
   onAddAccount,
   onAutoDiscover,
@@ -115,16 +119,18 @@ export function BestAccountBanner({
 
   const { status, weeklyUsed, fiveHourUsed } = bestChoice;
   const gradient = HERO_GRADIENTS[accentTheme] ?? HERO_GRADIENTS.cyan;
+  const shownWeekly = formatDisplayPercent(weeklyUsed, displayMode);
+  const shown5h = formatDisplayPercent(fiveHourUsed, displayMode);
 
   return (
     <motion.div
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
-      className={`relative overflow-hidden rounded-3xl bg-gradient-to-r ${gradient} p-6 text-white shadow-lg shadow-indigo-500/20`}
+      className={`animate-gradient-flow relative overflow-hidden rounded-3xl bg-gradient-to-r ${gradient} p-6 text-white shadow-lg shadow-indigo-500/20`}
     >
       {/* Decorative soft bubbles inspired by pastel UI */}
-      <div className="pointer-events-none absolute -top-12 -right-8 h-44 w-44 rounded-full bg-white/15" />
-      <div className="pointer-events-none absolute -bottom-16 right-28 h-36 w-36 rounded-full bg-white/10" />
+      <div className="animate-float-slow pointer-events-none absolute -top-12 -right-8 h-44 w-44 rounded-full bg-white/15" />
+      <div className="animate-float-delayed pointer-events-none absolute -bottom-16 right-28 h-36 w-36 rounded-full bg-white/10" />
 
       <div className="relative flex flex-col justify-between gap-4 md:flex-row md:items-center">
         <div className="flex items-start gap-4">
@@ -132,8 +138,17 @@ export function BestAccountBanner({
             <Sparkles className="h-6 w-6" />
           </div>
           <div>
-            <div className="text-xs font-semibold tracking-wider text-white/85 uppercase">
-              {STRINGS.banner.recommendedTitle}
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-semibold tracking-wider text-white/85 uppercase">
+                {STRINGS.banner.recommendedTitle}
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/20 px-2.5 py-0.5 text-xs font-medium text-white backdrop-blur-xs">
+                <span className="relative flex h-2 w-2">
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-300 opacity-80" />
+                  <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-300" />
+                </span>
+                Live · Đang theo dõi
+              </span>
             </div>
             <div className="mt-1 flex flex-wrap items-center gap-2.5">
               <span className="text-2xl font-bold tracking-tight text-white">
@@ -150,22 +165,30 @@ export function BestAccountBanner({
         </div>
 
         <div className="flex items-center gap-3">
-          <div className="rounded-2xl bg-white/95 px-5 py-3 text-center shadow-sm">
+          <motion.div
+            whileHover={{ scale: 1.03 }}
+            transition={{ type: "spring", stiffness: 320, damping: 22 }}
+            className="rounded-2xl bg-white/95 px-5 py-3 text-center shadow-sm"
+          >
             <div className="text-xs font-semibold text-slate-500 uppercase">
-              Tuần đã dùng
+              {displayMode === "remaining" ? "Tuần còn lại" : "Tuần đã dùng"}
             </div>
             <div className="font-mono-tabular text-2xl font-bold text-emerald-600">
-              {weeklyUsed.toFixed(weeklyUsed % 1 === 0 ? 0 : 1)}%
+              {shownWeekly.toFixed(shownWeekly % 1 === 0 ? 0 : 1)}%
             </div>
-          </div>
-          <div className="rounded-2xl bg-white/95 px-5 py-3 text-center shadow-sm">
+          </motion.div>
+          <motion.div
+            whileHover={{ scale: 1.03 }}
+            transition={{ type: "spring", stiffness: 320, damping: 22 }}
+            className="rounded-2xl bg-white/95 px-5 py-3 text-center shadow-sm"
+          >
             <div className="text-xs font-semibold text-slate-500 uppercase">
-              5h đã dùng
+              {displayMode === "remaining" ? "5h còn lại" : "5h đã dùng"}
             </div>
             <div className="font-mono-tabular text-2xl font-bold text-indigo-600">
-              {fiveHourUsed.toFixed(fiveHourUsed % 1 === 0 ? 0 : 1)}%
+              {shown5h.toFixed(shown5h % 1 === 0 ? 0 : 1)}%
             </div>
-          </div>
+          </motion.div>
         </div>
       </div>
     </motion.div>

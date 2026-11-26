@@ -15,12 +15,14 @@ import {
   type Account,
   type AccountStatus,
   type AppSettings,
+  type DisplayMode,
 } from "../lib/types";
 import { RingGauge } from "./RingGauge";
 
 interface AccountCardProps {
   status: AccountStatus;
   settings: AppSettings;
+  displayMode: DisplayMode;
   nowUnix: number;
   isRecommended: boolean;
   onRescan: (accountId: string) => void;
@@ -32,6 +34,7 @@ interface AccountCardProps {
 export function AccountCard({
   status,
   settings,
+  displayMode,
   nowUnix,
   isRecommended,
   onRescan,
@@ -131,11 +134,13 @@ export function AccountCard({
           title={STRINGS.windows.fiveHour}
           windowState={w5}
           settings={settings}
+          displayMode={displayMode}
         />
         <RingGauge
           title={STRINGS.windows.weekly}
           windowState={ww}
           settings={settings}
+          displayMode={displayMode}
         />
       </div>
 

@@ -2,6 +2,12 @@ export type ProviderType = "codex" | "antigravity";
 export type SourceType = "codex_home" | "manual";
 export type WindowType = "5h" | "weekly";
 export type AccentTheme = "cyan" | "violet" | "emerald";
+export type DisplayMode = "remaining" | "used";
+
+export function formatDisplayPercent(usedPercent: number, mode: DisplayMode): number {
+  const clamped = Math.min(100, Math.max(0, usedPercent));
+  return mode === "remaining" ? Math.max(0, 100 - clamped) : clamped;
+}
 
 export interface Account {
   id: string;

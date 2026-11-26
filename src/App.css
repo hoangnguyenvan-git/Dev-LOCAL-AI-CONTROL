@@ -21,11 +21,113 @@
 
 /* Soft pastel airy canvas */
 .bg-pastel-canvas {
-  background-color: #f4f6fc;
+  background-color: #f2f5fd;
   background-image:
-    radial-gradient(circle at 12% 8%, rgba(147, 197, 253, 0.32) 0%, transparent 42%),
-    radial-gradient(circle at 88% 12%, rgba(196, 181, 253, 0.34) 0%, transparent 44%),
-    radial-gradient(circle at 75% 88%, rgba(167, 243, 208, 0.24) 0%, transparent 45%);
+    radial-gradient(circle at 10% 8%, rgba(147, 197, 253, 0.42) 0%, transparent 45%),
+    radial-gradient(circle at 90% 10%, rgba(196, 181, 253, 0.44) 0%, transparent 46%),
+    radial-gradient(circle at 78% 88%, rgba(110, 231, 183, 0.3) 0%, transparent 48%);
+}
+
+@keyframes floatSlow {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(0, -10px, 0) scale(1.04);
+  }
+}
+
+.animate-float-slow {
+  animation: floatSlow 9s ease-in-out infinite;
+}
+
+.animate-float-delayed {
+  animation: floatSlow 11s ease-in-out 2.5s infinite;
+}
+
+@keyframes auroraDrift1 {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(48px, 32px, 0) scale(1.1);
+  }
+}
+
+@keyframes auroraDrift2 {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(-44px, 36px, 0) scale(1.08);
+  }
+}
+
+@keyframes auroraDrift3 {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(32px, -36px, 0) scale(1.12);
+  }
+}
+
+@keyframes gradientFlow {
+  0%,
+  100% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+}
+
+@keyframes barShimmer {
+  0% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(240%);
+  }
+}
+
+@keyframes ringBreathe {
+  0%,
+  100% {
+    opacity: 0.94;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.animate-aurora-1 {
+  animation: auroraDrift1 15s ease-in-out infinite;
+}
+
+.animate-aurora-2 {
+  animation: auroraDrift2 18s ease-in-out infinite;
+}
+
+.animate-aurora-3 {
+  animation: auroraDrift3 20s ease-in-out infinite;
+}
+
+.animate-gradient-flow {
+  background-size: 220% 220%;
+  animation: gradientFlow 10s ease infinite;
+}
+
+.animate-bar-shimmer {
+  animation: barShimmer 2.6s linear infinite;
+}
+
+.animate-ring-breathe {
+  animation: ringBreathe 3.2s ease-in-out infinite;
 }
 
 .soft-card {
@@ -52,7 +154,16 @@
 
 @media (prefers-reduced-motion: reduce) {
   .soft-card-hover,
-  .animate-pulse {
+  .animate-pulse,
+  .animate-ping,
+  .animate-float-slow,
+  .animate-float-delayed,
+  .animate-aurora-1,
+  .animate-aurora-2,
+  .animate-aurora-3,
+  .animate-gradient-flow,
+  .animate-bar-shimmer,
+  .animate-ring-breathe {
     animation: none !important;
     transition: none !important;
     transform: none !important;

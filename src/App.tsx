@@ -1,4 +1,4 @@
-import { MotionConfig } from "framer-motion";
+import { AnimatePresence, MotionConfig, motion } from "framer-motion";
 import {
   Activity,
   BarChart3,
@@ -14,7 +14,7 @@ import { ManualEntryModal } from "./components/ManualEntryModal";
 import { useQuotaMonitor } from "./hooks/useQuotaMonitor";
 import { api } from "./lib/api";
 import { STRINGS } from "./lib/i18n";
-import type { Account } from "./lib/types";
+import type { Account, DisplayMode } from "./lib/types";
 import { DashboardPage } from "./pages/DashboardPage";
 import { HistoryPage } from "./pages/HistoryPage";
 import { SettingsPage } from "./pages/SettingsPage";
@@ -34,6 +34,24 @@ export function App() {
   const [scanning, setScanning] = useState(false);
   const [discovering, setDiscovering] = useState(false);
   const [discoveryNotice, setDiscoveryNotice] = useState<string | null>(null);
+  const [displayMode, setDisplayMode] = useState<DisplayMode>(() => {
+    try {
+      return localStorage.getItem("quota_pulse_display_mode") === "used"
+        ? "used"
+        : "remaining";
+    } catch {
+      return "remaining";
+    }
+  });
+
+  const handleDisplayModeChange = (mode: DisplayMode) => {
+    setDisplayMode(mode);
+    try {
+      localStorage.setItem("quota_pulse_display_mode", mode);
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   const handleOpenAdd = () => {
     setEditingAccount(null);
@@ -94,6 +112,11 @@ export function App() {
   return (
     <MotionConfig reducedMotion="user">
       <div className="bg-pastel-canvas relative min-h-screen overflow-hidden text-slate-800">
+        {/* Drifting ambient pastel aurora orbs */}
+        <div className="animate-aurora-1 pointer-events-none fixed -top-24 -left-24 h-96 w-96 rounded-full bg-sky-300/35 blur-3xl" />
+        <div className="animate-aurora-2 pointer-events-none fixed top-12 -right-24 h-[28rem] w-[28rem] rounded-full bg-violet-300/35 blur-3xl" />
+        <div className="animate-aurora-3 pointer-events-none fixed -bottom-28 left-1/3 h-96 w-96 rounded-full bg-emerald-200/35 blur-3xl" />
+
         <div className="relative mx-auto flex max-w-[1680px] flex-col gap-6 px-4 py-5 sm:px-6 lg:px-8 xl:px-10">
           {/* Top Navigation Header */}
           <header className="soft-card flex flex-col justify-between gap-4 rounded-3xl px-5 py-4 md:flex-row md:items-center">
@@ -113,42 +136,104 @@ export function App() {
               <button
                 type="button"
                 onClick={() => setTab("dashboard")}
-                className={`flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-medium transition ${
+                className={`relative flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-medium transition-colors ${
                   tab === "dashboard"
-                    ? "bg-white text-indigo-600 shadow-sm"
+                    ? "text-indigo-600"
                     : "text-slate-500 hover:text-slate-800"
                 }`}
               >
-                <LayoutDashboard className="h-4 w-4" />
-                {STRINGS.nav.dashboard}
+                {tab === "dashboard" && (
+                  <motion.span
+                    layoutId="activeNavTab"
+                    transition={{ type: "spring", stiffness: 380, damping: 30 }}
+                    className="absolute inset-0 rounded-xl bg-white shadow-sm"
+                  />
+                )}
+                <LayoutDashboard className="relative z-10 h-4 w-4" />
+                <span className="relative z-10">{STRINGS.nav.dashboard}</span>
               </button>
               <button
                 type="button"
                 onClick={() => setTab("history")}
-                className={`flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-medium transition ${
+                className={`relative flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-medium transition-colors ${
                   tab === "history"
-                    ? "bg-white text-indigo-600 shadow-sm"
+                    ? "text-indigo-600"
                     : "text-slate-500 hover:text-slate-800"
                 }`}
               >
-                <BarChart3 className="h-4 w-4" />
-                {STRINGS.nav.history}
+                {tab === "history" && (
+                  <motion.span
+                    layoutId="activeNavTab"
+                    transition={{ type: "spring", stiffness: 380, damping: 30 }}
+                    className="absolute inset-0 rounded-xl bg-white shadow-sm"
+                  />
+                )}
+                <BarChart3 className="relative z-10 h-4 w-4" />
+                <span className="relative z-10">{STRINGS.nav.history}</span>
               </button>
               <button
                 type="button"
                 onClick={() => setTab("settings")}
-                className={`flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-medium transition ${
+                className={`relative flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-medium transition-colors ${
                   tab === "settings"
-                    ? "bg-white text-indigo-600 shadow-sm"
+                    ? "text-indigo-600"
                     : "text-slate-500 hover:text-slate-800"
                 }`}
               >
-                <Settings className="h-4 w-4" />
-                {STRINGS.nav.settings}
+                {tab === "settings" && (
+                  <motion.span
+                    layoutId="activeNavTab"
+                    transition={{ type: "spring", stiffness: 380, damping: 30 }}
+                    className="absolute inset-0 rounded-xl bg-white shadow-sm"
+                  />
+                )}
+                <Settings className="relative z-10 h-4 w-4" />
+                <span className="relative z-10">{STRINGS.nav.settings}</span>
               </button>
             </nav>
 
             <div className="flex flex-wrap items-center gap-2">
+              <div
+                className="flex items-center rounded-full bg-slate-100/90 p-1"
+                title="Chuyển đổi hiển thị % còn lại hoặc % đã dùng"
+              >
+                <button
+                  type="button"
+                  onClick={() => handleDisplayModeChange("remaining")}
+                  className={`relative rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
+                    displayMode === "remaining"
+                      ? "text-indigo-600"
+                      : "text-slate-500 hover:text-slate-800"
+                  }`}
+                >
+                  {displayMode === "remaining" && (
+                    <motion.span
+                      layoutId="activeDisplayMode"
+                      transition={{ type: "spring", stiffness: 420, damping: 32 }}
+                      className="absolute inset-0 rounded-full bg-white shadow-xs"
+                    />
+                  )}
+                  <span className="relative z-10">Còn lại</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDisplayModeChange("used")}
+                  className={`relative rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
+                    displayMode === "used"
+                      ? "text-indigo-600"
+                      : "text-slate-500 hover:text-slate-800"
+                  }`}
+                >
+                  {displayMode === "used" && (
+                    <motion.span
+                      layoutId="activeDisplayMode"
+                      transition={{ type: "spring", stiffness: 420, damping: 32 }}
+                      className="absolute inset-0 rounded-full bg-white shadow-xs"
+                    />
+                  )}
+                  <span className="relative z-10">Đã dùng</span>
+                </button>
+              </div>
               <button
                 type="button"
                 onClick={handleAutoDiscover}
@@ -197,36 +282,47 @@ export function App() {
             </div>
           ) : (
             <main>
-              {tab === "dashboard" && (
-                <DashboardPage
-                  statuses={statuses}
-                  settings={settings}
-                  nowUnix={nowUnix}
-                  onRescan={handleRescanOne}
-                  onAddAccount={handleOpenAdd}
-                  onAutoDiscover={handleAutoDiscover}
-                  onEditAccount={handleOpenEdit}
-                  onManualEntry={(acc) => setManualAccount(acc)}
-                  onViewHistory={handleViewHistory}
-                />
-              )}
-              {tab === "history" && (
-                <HistoryPage
-                  statuses={statuses}
-                  selectedAccountId={selectedHistoryAccount}
-                  onSelectAccount={setSelectedHistoryAccount}
-                />
-              )}
-              {tab === "settings" && (
-                <SettingsPage
-                  statuses={statuses}
-                  settings={settings}
-                  onAddAccount={handleOpenAdd}
-                  onAutoDiscover={handleAutoDiscover}
-                  onEditAccount={handleOpenEdit}
-                  onSaved={refresh}
-                />
-              )}
+              <AnimatePresence mode="wait">
+                <motion.div
+                  key={tab}
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  transition={{ duration: 0.2 }}
+                >
+                  {tab === "dashboard" && (
+                    <DashboardPage
+                      statuses={statuses}
+                      settings={settings}
+                      displayMode={displayMode}
+                      nowUnix={nowUnix}
+                      onRescan={handleRescanOne}
+                      onAddAccount={handleOpenAdd}
+                      onAutoDiscover={handleAutoDiscover}
+                      onEditAccount={handleOpenEdit}
+                      onManualEntry={(acc) => setManualAccount(acc)}
+                      onViewHistory={handleViewHistory}
+                    />
+                  )}
+                  {tab === "history" && (
+                    <HistoryPage
+                      statuses={statuses}
+                      selectedAccountId={selectedHistoryAccount}
+                      onSelectAccount={setSelectedHistoryAccount}
+                    />
+                  )}
+                  {tab === "settings" && (
+                    <SettingsPage
+                      statuses={statuses}
+                      settings={settings}
+                      onAddAccount={handleOpenAdd}
+                      onAutoDiscover={handleAutoDiscover}
+                      onEditAccount={handleOpenEdit}
+                      onSaved={refresh}
+                    />
+                  )}
+                </motion.div>
+              </AnimatePresence>
             </main>
           )}
         </div>
