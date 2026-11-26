@@ -1,6 +1,8 @@
 use crate::db::{Account, AccountStatus, AppSettings, DbState, SnapshotRecord};
 use crate::watcher::{evaluate_alerts_and_tray, scan_account_logs, scan_all_accounts};
 use serde::Deserialize;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Emitter, State};
 
 #[derive(Debug, Deserialize)]
@@ -161,4 +163,136 @@ pub fn rescan_all(app: AppHandle, db: State<DbState>) -> Result<usize, String> {
     evaluate_alerts_and_tray(&app, &db);
     let _ = app.emit("snapshots-updated", ());
     Ok(count)
+}
+
+fn normalize_path_key(path: &Path) -> String {
+    let raw = path.to_string_lossy().to_string();
+    #[cfg(target_os = "windows")]
+    {
+        raw.trim_end_matches(['\\', '/']).to_lowercase()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        raw.trim_end_matches('/').to_string()
+    }
+}
+
+fn collect_codex_home_candidates() -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    let mut seen = HashSet::new();
+
+    let mut push_if_valid = |dir: PathBuf| {
+        if dir.is_dir() && dir.join("sessions").is_dir() {
+            let key = normalize_path_key(&dir);
+            if seen.insert(key) {
+                candidates.push(dir);
+            }
+        }
+    };
+
+    if let Ok(env_home) = std::env::var("CODEX_HOME") {
+        let trimmed = env_home.trim();
+        if !trimmed.is_empty() {
+            push_if_valid(PathBuf::from(trimmed));
+        }
+    }
+
+    let user_home = std::env::var("USERPROFILE")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| std::env::var("HOME").ok().filter(|s| !s.trim().is_empty()));
+
+    if let Some(home) = user_home {
+        let home_path = PathBuf::from(home);
+        push_if_valid(home_path.join(".codex"));
+
+        if let Ok(entries) = std::fs::read_dir(&home_path) {
+            let mut extra_dirs: Vec<PathBuf> = entries
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| {
+                    path.is_dir()
+                        && path
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .map(|name| name.starts_with(".codex"))
+                            .unwrap_or(false)
+                })
+                .collect();
+            extra_dirs.sort();
+            for dir in extra_dirs {
+                push_if_valid(dir);
+            }
+        }
+    }
+
+    candidates
+}
+
+fn make_codex_label(dir: &Path) -> String {
+    let folder = dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(".codex");
+    if folder == ".codex" {
+        "Codex Chính (.codex)".to_string()
+    } else {
+        format!("Codex ({folder})")
+    }
+}
+
+/// Discovers existing local `CODEX_HOME` directories containing a `sessions/` subfolder
+/// without ever reading `auth.json` or any credential files, and registers new ones.
+pub fn discover_and_register_codex_accounts(db: &DbState) -> Result<Vec<Account>, String> {
+    const PALETTE: [&str; 6] = [
+        "#6366F1", "#0EA5E9", "#10B981", "#8B5CF6", "#F59E0B", "#EC4899",
+    ];
+
+    let existing = db.list_accounts()?;
+    let mut existing_paths: HashSet<String> = existing
+        .iter()
+        .filter_map(|acc| acc.path.as_deref())
+        .map(|p| normalize_path_key(Path::new(p)))
+        .collect();
+
+    let candidates = collect_codex_home_candidates();
+    let mut added = Vec::new();
+    let mut color_idx = existing.len();
+
+    for dir in candidates {
+        let key = normalize_path_key(&dir);
+        if existing_paths.contains(&key) {
+            continue;
+        }
+        let label = make_codex_label(&dir);
+        let path_str = dir.to_string_lossy().to_string();
+        let color = PALETTE[color_idx % PALETTE.len()].to_string();
+        color_idx += 1;
+
+        let acc = db.add_account(
+            label,
+            "codex".to_string(),
+            "codex_home".to_string(),
+            Some(path_str),
+            color,
+        )?;
+        let _ = scan_account_logs(db, &acc);
+        existing_paths.insert(key);
+        added.push(acc);
+    }
+
+    Ok(added)
+}
+
+#[tauri::command]
+pub fn auto_discover_codex_accounts(
+    app: AppHandle,
+    db: State<DbState>,
+) -> Result<Vec<Account>, String> {
+    let added = discover_and_register_codex_accounts(&db)?;
+    if !added.is_empty() {
+        evaluate_alerts_and_tray(&app, &db);
+        let _ = app.emit("snapshots-updated", ());
+    }
+    Ok(added)
 }

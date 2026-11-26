@@ -1,10 +1,15 @@
-# Quota Pulse — Repository Working Rules
+# Quota Pulse — Rules & Git Workflow
 
-## Hard Rules & Privacy / ToS Boundaries
+## App Rules (Privacy / Offline / ToS)
+1. **Read-only on logs:** Never write, move, truncate, or lock Codex logs / `CODEX_HOME`.
+2. **Never read credentials:** Never open, read, log, or parse `auth.json`, tokens, keys, or cookies.
+3. **100% offline & local SQLite:** No network/telemetry calls; store state only in Tauri `app_data_dir` SQLite.
+4. **Resilient JSONL tail-parsing & ToS:** Track per-file byte offsets, tolerate malformed lines, no auto account-switching or rate-limit bypass.
 
-1. **Read-only on log folders:** NEVER write to, move, rename, truncate, or lock Codex session logs or `CODEX_HOME` directories.
-2. **Never read credentials:** NEVER open, read, log, or parse `auth.json`, tokens, cookies, API keys, or any credential files.
-3. **100% offline:** NO network requests, NO telemetry, NO hidden/undocumented backend API calls.
-4. **Local SQLite only:** Store all app state, parsed snapshots, offsets, and settings in local SQLite inside Tauri's `app_data_dir`.
-5. **Resilient incremental JSONL tail-parsing:** Track per-file byte offsets so only newly appended bytes are parsed on change. Gracefully tolerate partial/malformed JSONL lines and unknown/extra JSON fields without crashing.
-6. **ToS compliance:** This tool is strictly for personal quota monitoring and scheduling awareness. Do NOT include any feature that automates account switching, injects tokens, or circumvents provider rate limits.
+## Git Workflow (App local cá nhân — 1 nhánh `main`)
+- **Đầu phiên:** Nếu có remote `origin`, chạy `git fetch` rồi `git pull --ff-only`.
+- **Cuối mỗi mốc việc:** Chạy `scripts\save.cmd "mô tả ngắn"` để kiểm tra, commit và push.
+- **Cấm tuyệt đối:**
+  - Không chạy `git reset --hard`, `git clean -fd`, `git push --force`.
+  - Không tự ý giải quyết conflict khi chưa hỏi người dùng.
+  - Không đọc, in, hay commit token/key/auth cá nhân.

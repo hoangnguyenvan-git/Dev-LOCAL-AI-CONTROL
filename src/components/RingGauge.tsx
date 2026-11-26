@@ -16,22 +16,22 @@ interface RingGaugeProps {
 
 const TIER_COLORS = {
   safe: {
-    start: "#22d3ee",
-    end: "#10b981",
-    text: "text-emerald-300",
-    glow: "drop-shadow-[0_0_10px_rgba(16,185,129,0.45)]",
+    start: "#38BDF8",
+    end: "#10B981",
+    text: "text-emerald-600",
+    glow: "drop-shadow-[0_4px_10px_rgba(16,185,129,0.22)]",
   },
   amber: {
-    start: "#fbbf24",
-    end: "#f97316",
-    text: "text-amber-300",
-    glow: "drop-shadow-[0_0_10px_rgba(245,158,11,0.45)]",
+    start: "#FBBF24",
+    end: "#F97316",
+    text: "text-amber-600",
+    glow: "drop-shadow-[0_4px_10px_rgba(245,158,11,0.22)]",
   },
   red: {
-    start: "#fb7185",
-    end: "#ef4444",
-    text: "text-rose-300",
-    glow: "drop-shadow-[0_0_12px_rgba(244,63,94,0.5)]",
+    start: "#FB7185",
+    end: "#EF4444",
+    text: "text-rose-600",
+    glow: "drop-shadow-[0_4px_10px_rgba(244,63,94,0.24)]",
   },
 } as const;
 
@@ -39,8 +39,8 @@ export function RingGauge({ title, windowState, settings }: RingGaugeProps) {
   const gradId = useId();
   const shouldReduceMotion = useReducedMotion();
 
-  const size = 112;
-  const stroke = 9;
+  const size = 124;
+  const stroke = 10;
   const radius = (size - stroke) / 2;
   const circumference = 2 * Math.PI * radius;
 
@@ -51,8 +51,8 @@ export function RingGauge({ title, windowState, settings }: RingGaugeProps) {
   const palette = TIER_COLORS[tier];
 
   return (
-    <div className="flex flex-col items-center rounded-2xl border border-slate-800/80 bg-slate-950/55 px-3 py-3.5">
-      <span className="mb-2 text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
+    <div className="flex flex-col items-center rounded-2xl border border-slate-200/70 bg-[#F7F9FF] px-3.5 py-4">
+      <span className="mb-2.5 text-xs font-semibold tracking-wider text-slate-500 uppercase">
         {title}
       </span>
 
@@ -70,7 +70,7 @@ export function RingGauge({ title, windowState, settings }: RingGaugeProps) {
             cy={size / 2}
             r={radius}
             fill="none"
-            stroke="rgba(51, 65, 85, 0.45)"
+            stroke="rgba(203, 213, 225, 0.55)"
             strokeWidth={stroke}
           />
 
@@ -98,27 +98,27 @@ export function RingGauge({ title, windowState, settings }: RingGaugeProps) {
 
         <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
           <span
-            className={`font-mono-tabular text-xl font-bold tracking-tight ${
-              windowState.hasData ? palette.text : "text-slate-500"
+            className={`font-mono-tabular text-2xl font-bold tracking-tight ${
+              windowState.hasData ? palette.text : "text-slate-400"
             }`}
           >
             {windowState.hasData ? `${pct.toFixed(pct % 1 === 0 ? 0 : 1)}%` : "--"}
           </span>
-          <span className="text-[10px] text-slate-400">đã dùng</span>
+          <span className="text-xs font-medium text-slate-500">đã dùng</span>
         </div>
       </div>
 
-      <div className="mt-2.5 flex flex-col items-center gap-0.5 text-center">
+      <div className="mt-3 flex flex-col items-center gap-0.5 text-center">
         {!windowState.hasData ? (
-          <span className="font-mono-tabular text-xs text-slate-500">Chưa có log</span>
+          <span className="font-mono-tabular text-xs text-slate-400">Chưa có log</span>
         ) : windowState.isEstimatedReset ? (
-          <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
+          <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700">
             {STRINGS.badges.estimatedReset}
           </span>
         ) : (
           <>
-            <span className="text-[10px] text-slate-500">Reset sau</span>
-            <span className="font-mono-tabular text-xs font-semibold text-cyan-200">
+            <span className="text-xs text-slate-500">Reset sau</span>
+            <span className="font-mono-tabular text-sm font-bold text-indigo-600">
               {formatCountdown(windowState.remainingSeconds)}
             </span>
           </>

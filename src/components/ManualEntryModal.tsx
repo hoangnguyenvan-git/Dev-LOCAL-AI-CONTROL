@@ -83,35 +83,35 @@ export function ManualEntryModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm">
-      <div className="glass-panel w-full max-w-md rounded-3xl border border-violet-500/35 p-6">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 p-4 backdrop-blur-sm">
+      <div className="soft-card w-full max-w-md rounded-3xl p-6">
         <div className="mb-4 flex items-center justify-between">
           <div>
-            <h2 className="text-lg font-semibold text-white">
+            <h2 className="text-lg font-bold text-slate-900">
               Nhập quota thủ công
             </h2>
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-slate-500">
               {account.label} ·{" "}
-              <span className="text-amber-300">{STRINGS.badges.manualSource}</span>
+              <span className="font-medium text-amber-600">{STRINGS.badges.manualSource}</span>
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-xl p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+            className="rounded-xl p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="rounded-2xl border border-slate-800 bg-slate-950/50 p-3.5">
-            <div className="mb-2 text-xs font-semibold text-cyan-300">
+          <div className="rounded-2xl border border-slate-200/80 bg-slate-50/90 p-3.5">
+            <div className="mb-2 text-xs font-bold text-indigo-600">
               {STRINGS.windows.fiveHour}
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="mb-1 block text-[11px] text-slate-400">% đã dùng</label>
+                <label className="mb-1 block text-xs font-medium text-slate-600">% đã dùng</label>
                 <input
                   type="number"
                   min={0}
@@ -119,28 +119,28 @@ export function ManualEntryModal({
                   step="0.5"
                   value={used5h}
                   onChange={(e) => setUsed5h(e.target.value)}
-                  className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 font-mono-tabular text-sm text-white focus:border-cyan-400 focus:outline-none"
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono-tabular text-sm text-slate-900 focus:border-indigo-400 focus:outline-none"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-[11px] text-slate-400">Thời điểm reset</label>
+                <label className="mb-1 block text-xs font-medium text-slate-600">Thời điểm reset</label>
                 <input
                   type="datetime-local"
                   value={reset5hStr}
                   onChange={(e) => setReset5hStr(e.target.value)}
-                  className="w-full rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-2 text-xs text-white focus:border-cyan-400 focus:outline-none"
+                  className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-900 focus:border-indigo-400 focus:outline-none"
                 />
               </div>
             </div>
           </div>
 
-          <div className="rounded-2xl border border-slate-800 bg-slate-950/50 p-3.5">
-            <div className="mb-2 text-xs font-semibold text-violet-300">
+          <div className="rounded-2xl border border-slate-200/80 bg-slate-50/90 p-3.5">
+            <div className="mb-2 text-xs font-bold text-violet-600">
               {STRINGS.windows.weekly}
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="mb-1 block text-[11px] text-slate-400">% đã dùng</label>
+                <label className="mb-1 block text-xs font-medium text-slate-600">% đã dùng</label>
                 <input
                   type="number"
                   min={0}
@@ -148,23 +148,23 @@ export function ManualEntryModal({
                   step="0.5"
                   value={usedWeekly}
                   onChange={(e) => setUsedWeekly(e.target.value)}
-                  className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 font-mono-tabular text-sm text-white focus:border-violet-400 focus:outline-none"
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono-tabular text-sm text-slate-900 focus:border-violet-400 focus:outline-none"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-[11px] text-slate-400">Thời điểm reset</label>
+                <label className="mb-1 block text-xs font-medium text-slate-600">Thời điểm reset</label>
                 <input
                   type="datetime-local"
                   value={resetWeeklyStr}
                   onChange={(e) => setResetWeeklyStr(e.target.value)}
-                  className="w-full rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-2 text-xs text-white focus:border-violet-400 focus:outline-none"
+                  className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-900 focus:border-violet-400 focus:outline-none"
                 />
               </div>
             </div>
           </div>
 
           <div>
-            <label className="mb-1 block text-[11px] text-slate-400">
+            <label className="mb-1 block text-xs font-medium text-slate-600">
               Gói tài khoản (tùy chọn, vd: pro / plus)
             </label>
             <input
@@ -172,12 +172,12 @@ export function ManualEntryModal({
               value={planType}
               onChange={(e) => setPlanType(e.target.value)}
               placeholder="pro / plus / ultra"
-              className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white focus:border-cyan-400 focus:outline-none"
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 focus:border-indigo-400 focus:bg-white focus:outline-none"
             />
           </div>
 
           {error && (
-            <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+            <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
               {error}
             </div>
           )}
@@ -186,14 +186,14 @@ export function ManualEntryModal({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-xl border border-slate-700 px-4 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800"
+              className="rounded-full border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"
             >
               {STRINGS.actions.cancel}
             </button>
             <button
               type="submit"
               disabled={submitting}
-              className="rounded-xl bg-gradient-to-r from-violet-500 to-cyan-400 px-4 py-2 text-xs font-semibold text-slate-950 hover:brightness-110 disabled:opacity-50"
+              className="rounded-full bg-gradient-to-r from-[#8B5CF6] to-[#60A5FA] px-5 py-2 text-xs font-semibold text-white shadow-sm hover:brightness-105 disabled:opacity-50"
             >
               {submitting ? "Đang lưu..." : "Lưu snapshot"}
             </button>

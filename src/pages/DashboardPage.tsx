@@ -16,6 +16,7 @@ interface DashboardPageProps {
   nowUnix: number;
   onRescan: (accountId: string) => void;
   onAddAccount: () => void;
+  onAutoDiscover: () => void;
   onEditAccount: (account: Account) => void;
   onManualEntry: (account: Account) => void;
   onViewHistory: (accountId: string) => void;
@@ -27,6 +28,7 @@ export function DashboardPage({
   nowUnix,
   onRescan,
   onAddAccount,
+  onAutoDiscover,
   onEditAccount,
   onManualEntry,
   onViewHistory,
@@ -46,63 +48,65 @@ export function DashboardPage({
       <BestAccountBanner
         statuses={statuses}
         bestChoice={bestChoice}
+        accentTheme={settings.accentTheme}
         nowUnix={nowUnix}
         onAddAccount={onAddAccount}
+        onAutoDiscover={onAutoDiscover}
       />
 
       {/* Quick Telemetry Strip */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <div className="glass-panel flex items-center gap-3 rounded-2xl px-4 py-3">
-          <div className="rounded-xl bg-cyan-500/15 p-2 text-cyan-300">
-            <Layers className="h-4 w-4" />
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <div className="soft-card flex items-center gap-3.5 rounded-3xl px-5 py-4">
+          <div className="rounded-2xl bg-sky-100 p-3 text-sky-600">
+            <Layers className="h-5 w-5" />
           </div>
           <div>
-            <div className="text-[11px] text-slate-400">
+            <div className="text-xs font-medium text-slate-500">
               {STRINGS.dashboard.totalAccounts}
             </div>
-            <div className="font-mono-tabular text-lg font-bold text-white">
+            <div className="font-mono-tabular text-2xl font-bold text-slate-900">
               {statuses.length}
             </div>
           </div>
         </div>
 
-        <div className="glass-panel flex items-center gap-3 rounded-2xl px-4 py-3">
-          <div className="rounded-xl bg-emerald-500/15 p-2 text-emerald-300">
-            <Cpu className="h-4 w-4" />
+        <div className="soft-card flex items-center gap-3.5 rounded-3xl px-5 py-4">
+          <div className="rounded-2xl bg-emerald-100 p-3 text-emerald-600">
+            <Cpu className="h-5 w-5" />
           </div>
           <div>
-            <div className="text-[11px] text-slate-400">
+            <div className="text-xs font-medium text-slate-500">
               {STRINGS.dashboard.activeCodex}
             </div>
-            <div className="font-mono-tabular text-lg font-bold text-white">
+            <div className="font-mono-tabular text-2xl font-bold text-slate-900">
               {codexCount}
             </div>
           </div>
         </div>
 
-        <div className="glass-panel flex items-center gap-3 rounded-2xl px-4 py-3">
-          <div className="rounded-xl bg-violet-500/15 p-2 text-violet-300">
-            <Database className="h-4 w-4" />
+        <div className="soft-card flex items-center gap-3.5 rounded-3xl px-5 py-4">
+          <div className="rounded-2xl bg-violet-100 p-3 text-violet-600">
+            <Database className="h-5 w-5" />
           </div>
           <div>
-            <div className="text-[11px] text-slate-400">
+            <div className="text-xs font-medium text-slate-500">
               {STRINGS.dashboard.manualAccounts}
             </div>
-            <div className="font-mono-tabular text-lg font-bold text-white">
+            <div className="font-mono-tabular text-2xl font-bold text-slate-900">
               {manualCount}
             </div>
           </div>
         </div>
 
-        <div className="glass-panel flex items-center gap-3 rounded-2xl px-4 py-3">
-          <div className="rounded-xl bg-sky-500/15 p-2 text-sky-300">
-            <TrendingDown className="h-4 w-4" />
+        <div className="soft-card flex items-center gap-3.5 rounded-3xl px-5 py-4">
+          <div className="rounded-2xl bg-indigo-100 p-3 text-indigo-600">
+            <TrendingDown className="h-5 w-5" />
           </div>
           <div>
-            <div className="text-[11px] text-slate-400">
+            <div className="text-xs font-medium text-slate-500">
               {STRINGS.dashboard.lowestWeekly}
             </div>
-            <div className="font-mono-tabular text-lg font-bold text-cyan-200">
+            <div className="font-mono-tabular text-2xl font-bold text-indigo-600">
               {typeof lowestWeekly === "number"
                 ? `${lowestWeekly.toFixed(lowestWeekly % 1 === 0 ? 0 : 1)}%`
                 : "--"}
@@ -113,7 +117,7 @@ export function DashboardPage({
 
       {/* Account Grid */}
       {statuses.length > 0 && (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
           {statuses.map((st) => (
             <AccountCard
               key={st.account.id}

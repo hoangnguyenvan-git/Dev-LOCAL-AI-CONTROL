@@ -26,6 +26,7 @@ export const api = {
   setSettings: (settings: AppSettings) => invoke<void>("set_settings", { settings }),
   rescanAccount: (accountId: string) => invoke<number>("rescan_account", { accountId }),
   rescanAll: () => invoke<number>("rescan_all"),
+  autoDiscoverCodexAccounts: () => invoke<Account[]>("auto_discover_codex_accounts"),
   pickCodexFolder: async (): Promise<string | null> => {
     const selected = await open({
       directory: true,

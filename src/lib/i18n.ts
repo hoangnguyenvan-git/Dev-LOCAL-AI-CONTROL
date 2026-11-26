@@ -8,6 +8,7 @@ export const STRINGS = {
   },
   actions: {
     addAccount: "Thêm tài khoản",
+    autoDiscover: "Tự động tìm Codex",
     rescanAll: "Quét lại tất cả",
     rescanOne: "Quét log",
     manualEntry: "Nhập thủ công",

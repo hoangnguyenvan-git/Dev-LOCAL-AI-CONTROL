@@ -1,9 +1,10 @@
 import { motion } from "framer-motion";
-import { AlertTriangle, Plus, Sparkles } from "lucide-react";
+import { AlertTriangle, Plus, ScanSearch, Sparkles } from "lucide-react";
 import { STRINGS } from "../lib/i18n";
 import {
   formatCountdown,
   getEffectiveWindow,
+  type AccentTheme,
   type AccountStatus,
   type BestAccountChoice,
 } from "../lib/types";
@@ -11,40 +12,62 @@ import {
 interface BestAccountBannerProps {
   statuses: AccountStatus[];
   bestChoice: BestAccountChoice | null;
+  accentTheme: AccentTheme;
   nowUnix: number;
   onAddAccount: () => void;
+  onAutoDiscover: () => void;
 }
+
+const HERO_GRADIENTS: Record<AccentTheme, string> = {
+  cyan: "from-[#60A5FA] via-[#818CF8] to-[#A78BFA]",
+  violet: "from-[#8B5CF6] via-[#6366F1] to-[#38BDF8]",
+  emerald: "from-[#34D399] via-[#38BDF8] to-[#818CF8]",
+};
 
 export function BestAccountBanner({
   statuses,
   bestChoice,
+  accentTheme,
   nowUnix,
   onAddAccount,
+  onAutoDiscover,
 }: BestAccountBannerProps) {
   if (statuses.length === 0) {
     return (
       <motion.div
         initial={{ opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
-        className="glass-panel flex flex-col items-start justify-between gap-4 rounded-3xl border border-cyan-500/25 p-6 sm:flex-row sm:items-center"
+        className="soft-card flex flex-col items-start justify-between gap-4 rounded-3xl p-6 sm:flex-row sm:items-center"
       >
         <div className="space-y-1.5">
-          <div className="flex items-center gap-2 text-cyan-300">
+          <div className="flex items-center gap-2 text-indigo-600">
             <Sparkles className="h-5 w-5" />
-            <h2 className="text-base font-semibold">{STRINGS.banner.noAccountsTitle}</h2>
+            <h2 className="text-base font-bold text-slate-900">
+              {STRINGS.banner.noAccountsTitle}
+            </h2>
           </div>
-          <p className="max-w-2xl text-sm text-slate-400">
+          <p className="max-w-2xl text-sm text-slate-500">
             {STRINGS.banner.noAccountsDesc}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={onAddAccount}
-          className="flex shrink-0 items-center gap-2 rounded-2xl bg-gradient-to-r from-cyan-500 to-violet-500 px-4 py-2.5 text-sm font-semibold text-slate-950 shadow-[0_0_24px_-6px_rgba(34,211,238,0.65)] transition hover:brightness-110"
-        >
-          <Plus className="h-4 w-4" />
-          {STRINGS.actions.addAccount}
-        </button>
+        <div className="flex shrink-0 flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={onAutoDiscover}
+            className="flex items-center gap-2 rounded-full border border-indigo-200 bg-indigo-50 px-4 py-2.5 text-sm font-semibold text-indigo-700 transition hover:bg-indigo-100"
+          >
+            <ScanSearch className="h-4 w-4" />
+            {STRINGS.actions.autoDiscover}
+          </button>
+          <button
+            type="button"
+            onClick={onAddAccount}
+            className="flex items-center gap-2 rounded-full bg-gradient-to-r from-[#60A5FA] via-[#818CF8] to-[#A78BFA] px-5 py-2.5 text-sm font-semibold text-white shadow-md shadow-indigo-500/25 transition hover:brightness-105"
+          >
+            <Plus className="h-4 w-4" />
+            {STRINGS.actions.addAccount}
+          </button>
+        </div>
       </motion.div>
     );
   }
@@ -63,23 +86,25 @@ export function BestAccountBanner({
       <motion.div
         initial={{ opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
-        className="glass-panel flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-rose-500/35 p-5"
+        className="flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-rose-200 bg-gradient-to-r from-rose-50 to-orange-50 p-5 shadow-sm"
       >
-        <div className="flex items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-rose-500/15 text-rose-300">
-            <AlertTriangle className="h-5 w-5" />
+        <div className="flex items-center gap-3.5">
+          <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-rose-100 text-rose-600">
+            <AlertTriangle className="h-6 w-6" />
           </div>
           <div>
-            <h2 className="text-sm font-semibold text-rose-200">
+            <h2 className="text-base font-bold text-rose-900">
               {STRINGS.banner.allExhaustedTitle}
             </h2>
-            <p className="text-xs text-slate-400">{STRINGS.banner.allExhaustedDesc}</p>
+            <p className="text-sm text-rose-700/80">{STRINGS.banner.allExhaustedDesc}</p>
           </div>
         </div>
         {typeof nextResetSeconds === "number" && (
-          <div className="rounded-2xl border border-slate-800 bg-slate-950/60 px-4 py-2 text-right">
-            <div className="text-[10px] text-slate-400 uppercase">Reset gần nhất</div>
-            <div className="font-mono-tabular text-sm font-semibold text-cyan-300">
+          <div className="rounded-2xl bg-white px-5 py-2.5 text-right shadow-xs">
+            <div className="text-xs font-medium text-slate-500 uppercase">
+              Reset gần nhất
+            </div>
+            <div className="font-mono-tabular text-base font-bold text-rose-600">
               {formatCountdown(nextResetSeconds)}
             </div>
           </div>
@@ -89,47 +114,55 @@ export function BestAccountBanner({
   }
 
   const { status, weeklyUsed, fiveHourUsed } = bestChoice;
+  const gradient = HERO_GRADIENTS[accentTheme] ?? HERO_GRADIENTS.cyan;
 
   return (
     <motion.div
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
-      className="glass-panel relative overflow-hidden rounded-3xl border border-cyan-400/35 p-5"
+      className={`relative overflow-hidden rounded-3xl bg-gradient-to-r ${gradient} p-6 text-white shadow-lg shadow-indigo-500/20`}
     >
-      <div className="pointer-events-none absolute -top-16 right-0 h-44 w-44 rounded-full bg-cyan-500/15 blur-3xl" />
+      {/* Decorative soft bubbles inspired by pastel UI */}
+      <div className="pointer-events-none absolute -top-12 -right-8 h-44 w-44 rounded-full bg-white/15" />
+      <div className="pointer-events-none absolute -bottom-16 right-28 h-36 w-36 rounded-full bg-white/10" />
+
       <div className="relative flex flex-col justify-between gap-4 md:flex-row md:items-center">
-        <div className="flex items-start gap-3.5">
-          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-cyan-400/35 bg-cyan-500/15 text-cyan-300 shadow-[0_0_20px_-6px_rgba(34,211,238,0.7)]">
+        <div className="flex items-start gap-4">
+          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-white/20 text-white backdrop-blur-sm">
             <Sparkles className="h-6 w-6" />
           </div>
           <div>
-            <div className="text-xs font-medium tracking-wide text-cyan-300 uppercase">
+            <div className="text-xs font-semibold tracking-wider text-white/85 uppercase">
               {STRINGS.banner.recommendedTitle}
             </div>
-            <div className="mt-0.5 flex flex-wrap items-center gap-2.5">
-              <span className="text-xl font-bold text-white">
+            <div className="mt-1 flex flex-wrap items-center gap-2.5">
+              <span className="text-2xl font-bold tracking-tight text-white">
                 {status.account.label}
               </span>
-              <span className="rounded-full border border-slate-700 bg-slate-900/80 px-2.5 py-0.5 text-[11px] text-slate-300">
+              <span className="rounded-full bg-white/25 px-3 py-0.5 text-xs font-semibold text-white backdrop-blur-xs">
                 {status.account.provider === "codex" ? "Codex" : "Antigravity"}
               </span>
             </div>
-            <p className="mt-1 text-xs text-slate-400">
+            <p className="mt-1 text-sm text-white/85">
               {STRINGS.banner.recommendedRule}
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-3">
-          <div className="rounded-2xl border border-slate-800/90 bg-slate-950/65 px-4 py-2.5 text-center">
-            <div className="text-[10px] text-slate-400 uppercase">Tuần đã dùng</div>
-            <div className="font-mono-tabular text-lg font-bold text-emerald-300">
+          <div className="rounded-2xl bg-white/95 px-5 py-3 text-center shadow-sm">
+            <div className="text-xs font-semibold text-slate-500 uppercase">
+              Tuần đã dùng
+            </div>
+            <div className="font-mono-tabular text-2xl font-bold text-emerald-600">
               {weeklyUsed.toFixed(weeklyUsed % 1 === 0 ? 0 : 1)}%
             </div>
           </div>
-          <div className="rounded-2xl border border-slate-800/90 bg-slate-950/65 px-4 py-2.5 text-center">
-            <div className="text-[10px] text-slate-400 uppercase">5h đã dùng</div>
-            <div className="font-mono-tabular text-lg font-bold text-cyan-300">
+          <div className="rounded-2xl bg-white/95 px-5 py-3 text-center shadow-sm">
+            <div className="text-xs font-semibold text-slate-500 uppercase">
+              5h đã dùng
+            </div>
+            <div className="font-mono-tabular text-2xl font-bold text-indigo-600">
               {fiveHourUsed.toFixed(fiveHourUsed % 1 === 0 ? 0 : 1)}%
             </div>
           </div>
