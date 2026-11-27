@@ -9,6 +9,7 @@
 ## Git Workflow (App local cá nhân — 1 nhánh `main`)
 - **Đầu phiên:** Nếu có remote `origin`, chạy `git fetch` rồi `git pull --ff-only`.
 - **Cuối mỗi mốc việc:** Chạy `scripts\save.cmd "mô tả ngắn"` để kiểm tra, commit và push.
+- **Nhánh tạm `rescue-*`:** Sau khi đã gộp xong nhánh `rescue-*` vào `main` và push thành công lên `origin/main`, tự động xóa nhánh `rescue-*` đó trên remote (`git push origin --delete <rescue-branch>` và `git fetch --prune`).
 - **Cấm tuyệt đối:**
   - Không chạy `git reset --hard`, `git clean -fd`, `git push --force`.
   - Không tự ý giải quyết conflict khi chưa hỏi người dùng.
