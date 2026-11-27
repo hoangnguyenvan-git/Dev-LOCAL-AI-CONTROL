@@ -20,21 +20,21 @@ interface AnimatedQuotaBarProps {
 
 const TIER_STYLES = {
   safe: {
-    text: "text-emerald-600",
+    text: "text-emerald-600 dark:text-emerald-400",
     fill: "from-sky-400 via-cyan-400 to-emerald-400",
     capRing: "ring-emerald-400",
     capPulse: "bg-emerald-400",
     trackGlow: "",
   },
   amber: {
-    text: "text-amber-600",
+    text: "text-amber-600 dark:text-amber-400",
     fill: "from-amber-300 to-orange-500",
     capRing: "ring-amber-400",
     capPulse: "bg-amber-400",
     trackGlow: "",
   },
   red: {
-    text: "text-rose-600",
+    text: "text-rose-600 dark:text-rose-400",
     fill: "from-rose-400 to-red-500",
     capRing: "ring-rose-400",
     capPulse: "bg-rose-400",
@@ -95,43 +95,45 @@ export function AnimatedQuotaBar({
   return (
     <div className="space-y-1.5">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-semibold text-slate-600">{label}</span>
+        <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+          {label}
+        </span>
         {windowState.hasData ? (
           <div className="flex items-baseline gap-1">
             <motion.span className={`font-mono-tabular text-sm font-bold ${style.text}`}>
               {pctText}
             </motion.span>
-            <span className="text-xs text-slate-500">
+            <span className="text-xs text-slate-500 dark:text-slate-400">
               {displayMode === "remaining" ? "còn lại" : "đã dùng"}
             </span>
           </div>
         ) : (
-          <span className="text-xs text-slate-400">Chưa có log</span>
+          <span className="text-xs text-slate-400 dark:text-slate-500">Chưa có log</span>
         )}
       </div>
 
       {!windowState.hasData ? (
         <div
-          className={`w-full rounded-full border border-dashed border-slate-300 bg-slate-100/70 ${
+          className={`w-full rounded-full border border-dashed border-slate-300 bg-slate-100/70 dark:border-slate-700 dark:bg-slate-800/50 ${
             compact ? "h-2" : "h-3"
           }`}
         />
       ) : (
         <div
-          className={`relative w-full overflow-hidden rounded-full bg-slate-200/70 ${
+          className={`relative w-full overflow-hidden rounded-full bg-slate-200/70 dark:bg-slate-700/80 ${
             compact ? "h-2" : "h-3"
           } ${style.trackGlow}`}
         >
           {/* Threshold markers */}
           {amberTick > 2 && amberTick < 98 && (
             <span
-              className="pointer-events-none absolute top-0 z-10 h-full w-px bg-white/90"
+              className="pointer-events-none absolute top-0 z-10 h-full w-px bg-white/90 dark:bg-slate-900/80"
               style={{ left: `${amberTick}%` }}
             />
           )}
           {redTick > 2 && redTick < 98 && (
             <span
-              className="pointer-events-none absolute top-0 z-10 h-full w-px bg-white/90"
+              className="pointer-events-none absolute top-0 z-10 h-full w-px bg-white/90 dark:bg-slate-900/80"
               style={{ left: `${redTick}%` }}
             />
           )}
@@ -159,7 +161,7 @@ export function AnimatedQuotaBar({
 
       {!compact && windowState.hasData && windowState.isEstimatedReset && (
         <div>
-          <span className="inline-block rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700">
+          <span className="inline-block rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300">
             {STRINGS.badges.estimatedReset}
           </span>
         </div>
@@ -167,7 +169,7 @@ export function AnimatedQuotaBar({
 
       {!compact && windowState.hasData && !windowState.isEstimatedReset && (
         <div className="space-y-1 pt-0.5">
-          <div className="h-1 w-full overflow-hidden rounded-full bg-slate-200/70">
+          <div className="h-1 w-full overflow-hidden rounded-full bg-slate-200/70 dark:bg-slate-700/80">
             <motion.div
               initial={{ width: 0 }}
               animate={{ width: `${elapsedPct}%` }}
@@ -176,16 +178,18 @@ export function AnimatedQuotaBar({
                   ? { duration: 0 }
                   : { duration: 0.5, ease: "easeOut" }
               }
-              className="h-full rounded-full bg-slate-400/80"
+              className="h-full rounded-full bg-slate-400/80 dark:bg-slate-500"
             />
           </div>
           <div className="flex items-center justify-between text-xs">
-            <span className="text-slate-500">
+            <span className="text-slate-500 dark:text-slate-400">
               Thời gian đã trôi {elapsedPct.toFixed(0)}%
             </span>
             <span
               className={`font-semibold ${
-                usedPct > elapsedPct + 10 ? "text-amber-600" : "text-emerald-600"
+                usedPct > elapsedPct + 10
+                  ? "text-amber-600 dark:text-amber-400"
+                  : "text-emerald-600 dark:text-emerald-400"
               }`}
             >
               {usedPct > elapsedPct + 10 ? "Dùng nhanh hơn nhịp" : "Đúng nhịp"}

@@ -2,6 +2,7 @@ pub mod account_router;
 pub mod codex_parser;
 pub mod commands;
 pub mod db;
+pub mod sync;
 pub mod watcher;
 
 use db::DbState;
@@ -103,6 +104,9 @@ pub fn run() {
             commands::rescan_account,
             commands::rescan_all,
             commands::auto_discover_codex_accounts,
+            commands::sync_now,
+            commands::export_sync_file,
+            commands::import_sync_file,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

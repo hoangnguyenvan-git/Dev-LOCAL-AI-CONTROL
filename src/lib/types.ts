@@ -3,6 +3,7 @@ export type SourceType = "codex_home" | "manual";
 export type WindowType = "5h" | "weekly";
 export type AccentTheme = "cyan" | "violet" | "emerald";
 export type DisplayMode = "remaining" | "used";
+export type ColorMode = "light" | "dark";
 
 export function formatDisplayPercent(usedPercent: number, mode: DisplayMode): number {
   const clamped = Math.min(100, Math.max(0, usedPercent));
@@ -49,6 +50,14 @@ export interface AppSettings {
   notifyOnReset: boolean;
   accentTheme: AccentTheme;
   pollIntervalSecs: number;
+  syncFolderPath?: string | null;
+}
+
+export interface SyncResult {
+  importedSnapshots: number;
+  importedAccounts: number;
+  peerFilesRead: number;
+  exported: boolean;
 }
 
 export interface AccountInput {
