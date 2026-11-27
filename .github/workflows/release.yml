@@ -38,15 +38,46 @@ jobs:
         run: cargo test
 
       - name: Build Tauri Windows app & installers
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         run: npm run tauri build
+
+      - name: Generate Tauri updater latest.json
+        shell: pwsh
+        run: |
+          $tag = if ($env:GITHUB_REF -like 'refs/tags/*') { $env:GITHUB_REF_NAME } else { 'v0.1.2' }
+          $version = $tag.TrimStart('v')
+          $sig = Get-ChildItem -Path "src-tauri/target/release/bundle/nsis/*-setup.exe.sig" | Select-Object -First 1
+          $exe = Get-ChildItem -Path "src-tauri/target/release/bundle/nsis/*-setup.exe" | Select-Object -First 1
+          if ($sig -and $exe) {
+            $sigContent = (Get-Content -Raw $sig.FullName).Trim()
+            $assetName = $exe.Name -replace ' ', '.'
+            $manifest = @{
+              version = $version
+              notes = "Quota Pulse $tag"
+              pub_date = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+              platforms = @{
+                "windows-x86_64" = @{
+                  signature = $sigContent
+                  url = "https://github.com/hoangnguyenvan-git/Dev-LOCAL-AI-CONTROL/releases/download/$tag/$assetName"
+                }
+              }
+            }
+            $manifest | ConvertTo-Json -Depth 4 | Set-Content -Path "latest.json" -Encoding UTF8
+          } else {
+            Write-Warning "Updater signature or setup.exe not found; skipping latest.json."
+          }
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v0.1.0' }}
-          name: Quota Pulse ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v0.1.0' }}
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v0.1.2' }}
+          name: Quota Pulse ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v0.1.2' }}
           generate_release_notes: true
           files: |
             src-tauri/target/release/bundle/nsis/*-setup.exe
+            src-tauri/target/release/bundle/nsis/*-setup.exe.sig
             src-tauri/target/release/bundle/msi/*.msi
             src-tauri/target/release/ai-quota-monitor.exe
+            latest.json

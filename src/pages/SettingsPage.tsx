@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Check, Edit3, Plus, ScanSearch, ShieldCheck } from "lucide-react";
+import { Check, Download, Edit3, Plus, RefreshCw, ScanSearch, ShieldCheck } from "lucide-react";
+import type { AutoUpdaterState } from "../hooks/useAutoUpdater";
 import { api } from "../lib/api";
 import { STRINGS } from "../lib/i18n";
 import type {
@@ -12,6 +13,7 @@ import type {
 interface SettingsPageProps {
   statuses: AccountStatus[];
   settings: AppSettings;
+  updater: AutoUpdaterState;
   onAddAccount: () => void;
   onAutoDiscover: () => void;
   onEditAccount: (account: Account) => void;
@@ -21,6 +23,7 @@ interface SettingsPageProps {
 export function SettingsPage({
   statuses,
   settings,
+  updater,
   onAddAccount,
   onAutoDiscover,
   onEditAccount,
@@ -272,6 +275,81 @@ export function SettingsPage({
             </button>
           </div>
         </form>
+      </section>
+
+      {/* Auto-Updater */}
+      <section className="soft-card rounded-3xl p-5 lg:col-span-2">
+        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+          <div>
+            <h2 className="text-base font-bold text-slate-900">
+              Cập nhật ứng dụng
+            </h2>
+            <p className="text-xs text-slate-500">
+              Phiên bản hiện tại: <span className="font-mono-tabular font-semibold text-indigo-600">v0.1.2</span> · Chỉ kết nối GitHub Releases của repo khi kiểm tra cập nhật.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => void updater.checkForUpdates(false)}
+              disabled={updater.status === "checking" || updater.status === "downloading"}
+              className="flex items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50 px-4 py-2 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100 disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${updater.status === "checking" ? "animate-spin" : ""}`}
+              />
+              {updater.status === "checking" ? "Đang kiểm tra..." : "Kiểm tra cập nhật ngay"}
+            </button>
+
+            {updater.availableUpdate && (
+              <button
+                type="button"
+                onClick={() => void updater.installUpdate()}
+                disabled={updater.status === "downloading"}
+                className="flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#60A5FA] to-[#818CF8] px-4 py-2 text-xs font-semibold text-white shadow-xs hover:brightness-105 disabled:opacity-50"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Tải & Cập nhật v{updater.availableUpdate.version}
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="mt-4 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+          <label className="flex cursor-pointer items-center gap-2.5 rounded-2xl border border-slate-200 bg-slate-50/80 px-3.5 py-2.5 text-xs font-medium text-slate-700">
+            <input
+              type="checkbox"
+              checked={updater.autoCheckUpdates}
+              onChange={(e) => updater.setAutoCheckUpdates(e.target.checked)}
+              className="h-4 w-4 accent-indigo-500"
+            />
+            Tự kiểm tra cập nhật khi mở app
+          </label>
+
+          <div className="text-xs">
+            {updater.status === "up-to-date" && (
+              <span className="font-semibold text-emerald-600">
+                Bạn đang dùng phiên bản mới nhất.
+              </span>
+            )}
+            {updater.status === "available" && updater.availableUpdate && (
+              <span className="font-semibold text-indigo-600">
+                Có bản mới v{updater.availableUpdate.version} sẵn sàng cài đặt.
+              </span>
+            )}
+            {updater.status === "downloading" && (
+              <span className="font-mono-tabular font-semibold text-indigo-600">
+                Đang tải bản cập nhật ({updater.progressPercent}%)...
+              </span>
+            )}
+            {updater.status === "error" && updater.errorMessage && (
+              <span className="text-rose-600">
+                Không thể kiểm tra cập nhật: {updater.errorMessage}
+              </span>
+            )}
+          </div>
+        </div>
       </section>
     </div>
   );

@@ -2,6 +2,7 @@ import { AnimatePresence, MotionConfig, motion } from "framer-motion";
 import {
   Activity,
   BarChart3,
+  Download,
   LayoutDashboard,
   Plus,
   RefreshCw,
@@ -11,6 +12,7 @@ import {
 import { useEffect, useState } from "react";
 import { AccountModal } from "./components/AccountModal";
 import { ManualEntryModal } from "./components/ManualEntryModal";
+import { useAutoUpdater } from "./hooks/useAutoUpdater";
 import { useQuotaMonitor } from "./hooks/useQuotaMonitor";
 import { api } from "./lib/api";
 import { STRINGS } from "./lib/i18n";
@@ -24,6 +26,7 @@ type TabId = "dashboard" | "history" | "settings";
 export function App() {
   const { statuses, settings, loading, error, nowUnix, refresh } =
     useQuotaMonitor();
+  const updater = useAutoUpdater();
   const [tab, setTab] = useState<TabId>("dashboard");
   const [selectedHistoryAccount, setSelectedHistoryAccount] = useState<string | null>(
     null,
@@ -293,6 +296,51 @@ export function App() {
             </div>
           )}
 
+          {updater.availableUpdate && (
+            <div className="soft-card flex flex-col justify-between gap-3 rounded-2xl border border-indigo-200 bg-gradient-to-r from-indigo-50/95 via-white to-sky-50/95 px-5 py-3.5 sm:flex-row sm:items-center">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2 text-sm font-bold text-indigo-900">
+                  <Download className="h-4 w-4 text-indigo-600" />
+                  <span>
+                    Đã có phiên bản mới{" "}
+                    <span className="font-mono-tabular text-indigo-600">
+                      v{updater.availableUpdate.version}
+                    </span>
+                  </span>
+                </div>
+                {updater.status === "downloading" ? (
+                  <div className="flex items-center gap-3">
+                    <div className="h-2 w-48 overflow-hidden rounded-full bg-indigo-100">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-[#60A5FA] to-[#8B5CF6] transition-all"
+                        style={{ width: `${updater.progressPercent}%` }}
+                      />
+                    </div>
+                    <span className="font-mono-tabular text-xs font-semibold text-indigo-700">
+                      Đang tải {updater.progressPercent}%...
+                    </span>
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-600">
+                    Bấm để tự động tải, cài đặt và khởi động lại Quota Pulse.
+                  </p>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => void updater.installUpdate()}
+                disabled={updater.status === "downloading"}
+                className="flex shrink-0 items-center justify-center gap-2 rounded-full bg-gradient-to-r from-[#60A5FA] via-[#818CF8] to-[#A78BFA] px-5 py-2 text-xs font-semibold text-white shadow-sm transition hover:brightness-105 disabled:opacity-60"
+              >
+                <Download className="h-3.5 w-3.5" />
+                {updater.status === "downloading"
+                  ? "Đang cập nhật..."
+                  : "Tải & Cập nhật ngay"}
+              </button>
+            </div>
+          )}
+
           {error && (
             <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
               Lỗi kết nối backend: {error}
@@ -338,6 +386,7 @@ export function App() {
                     <SettingsPage
                       statuses={statuses}
                       settings={settings}
+                      updater={updater}
                       onAddAccount={handleOpenAdd}
                       onAutoDiscover={handleAutoDiscover}
                       onEditAccount={handleOpenEdit}

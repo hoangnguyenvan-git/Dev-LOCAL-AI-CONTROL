@@ -3,7 +3,7 @@
 ## App Rules (Privacy / Offline / ToS)
 1. **Read-only on logs:** Never write, move, truncate, or lock Codex logs / `CODEX_HOME`.
 2. **Never read credentials:** Never open, read, log, or parse `auth.json`, tokens, keys, or cookies.
-3. **100% offline & local SQLite:** No network/telemetry calls; store state only in Tauri `app_data_dir` SQLite.
+3. **Local SQLite & read-only update check:** No telemetry or hidden API calls; store state only in Tauri `app_data_dir` SQLite. The only permitted network call is a read-only check/download against `github.com/hoangnguyenvan-git/Dev-LOCAL-AI-CONTROL/releases` for app updates (togglable in Settings, zero user data sent).
 4. **Resilient JSONL tail-parsing & ToS:** Track per-file byte offsets, tolerate malformed lines, no auto account-switching or rate-limit bypass.
 
 ## Git Workflow (App local cá nhân — 1 nhánh `main`)
