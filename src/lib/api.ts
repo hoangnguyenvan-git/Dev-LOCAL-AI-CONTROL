@@ -37,4 +37,6 @@ export const api = {
   },
   onSnapshotsUpdated: (handler: () => void): Promise<UnlistenFn> =>
     listen("snapshots-updated", () => handler()),
+  onAccountsAutoAdded: (handler: (labels: string[]) => void): Promise<UnlistenFn> =>
+    listen<string[]>("accounts-auto-added", (e) => handler(e.payload ?? [])),
 };

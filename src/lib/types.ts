@@ -17,6 +17,10 @@ export interface Account {
   path: string | null;
   color: string;
   createdAt: string;
+  weeklyAnchor?: number | null;
+  planType?: string | null;
+  lastSeenAt?: string | null;
+  autoLabel?: boolean;
 }
 
 export interface SnapshotRecord {

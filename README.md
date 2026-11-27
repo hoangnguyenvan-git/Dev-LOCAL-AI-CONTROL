@@ -53,3 +53,9 @@ npm run tauri build
    ```
    Sau đó thêm tài khoản mới trong **Quota Pulse** và trỏ tới thư mục `C:\Users\<ten-user>\.codex-acc2`.
 3. Tài khoản **Antigravity**: chọn nguồn nhập tay (**manual**) để theo dõi đếm ngược và cảnh báo chung trên dashboard.
+
+## Tự động hóa
+
+- **Tự phát hiện thư mục `.codex*` mới:** Trong mỗi chu kỳ quét nền, app tự động tìm các thư mục `.codex*` mới có chứa `sessions/` và thêm thẻ theo dõi mà không cần thao tác tay.
+- **Tự tách thẻ khi đổi tài khoản trong cùng `CODEX_HOME` (heuristic):** Khi bạn `codex logout` rồi `codex login` sang tài khoản khác trong cùng thư mục (ví dụ `.codex`), nếu log mới có mốc reset tuần khác biệt (trong khi mốc cũ chưa hết hạn), app tự tách thành thẻ mới (tự đặt tên kiểu `Codex PLUS #2 · reset T5 14:30`) và giữ nguyên lịch sử thẻ cũ.
+- **Nhớ thẻ đã xóa & đổi tên tự do:** Các thư mục hoặc mốc reset đã xóa sẽ được ghi nhớ để không tự thêm lại (trừ khi bạn bấm nút **Tự động tìm Codex** hoặc thêm thủ công). Nhấn biểu tượng cây bút trên thẻ để đặt lại tên gợi nhớ (ví dụ email).

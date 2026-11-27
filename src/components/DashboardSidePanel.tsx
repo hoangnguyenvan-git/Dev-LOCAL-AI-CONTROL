@@ -289,6 +289,7 @@ export function DashboardSidePanel({
                       transition={{ duration: 0.55, ease: "easeOut" }}
                       className={`relative h-full overflow-hidden rounded-full bg-gradient-to-r ${badge.bar}`}
                     >
+                      <span className="animate-bar-stripes absolute inset-0 rounded-full opacity-50" />
                       <span className="animate-bar-shimmer pointer-events-none absolute inset-y-0 w-1/2 bg-gradient-to-r from-transparent via-white/45 to-transparent" />
                     </motion.div>
                   </div>

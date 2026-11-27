@@ -1,5 +1,8 @@
-use crate::db::{Account, AccountStatus, AppSettings, DbState, SnapshotRecord};
-use crate::watcher::{evaluate_alerts_and_tray, scan_account_logs, scan_all_accounts};
+use crate::account_router::normalize_path_key;
+use crate::db::{Account, AccountStatus, AppSettings, DbState, IgnoredAnchor, SnapshotRecord};
+use crate::watcher::{
+    evaluate_alerts_and_tray, notify_new_accounts, scan_account_logs, scan_all_accounts,
+};
 use serde::Deserialize;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -37,6 +40,18 @@ pub fn add_account(
     db: State<DbState>,
     input: AccountInput,
 ) -> Result<Account, String> {
+    if let Some(ref p) = input.path {
+        let key = normalize_path_key(Path::new(p));
+        if !key.is_empty() {
+            let mut ignored_paths: Vec<String> = db.get_json_setting("ignored_codex_paths")?;
+            let before = ignored_paths.len();
+            ignored_paths.retain(|item| item != &key);
+            if ignored_paths.len() != before {
+                db.set_json_setting("ignored_codex_paths", &ignored_paths)?;
+            }
+        }
+    }
+
     let acc = db.add_account(
         input.label,
         input.provider,
@@ -44,7 +59,8 @@ pub fn add_account(
         input.path,
         input.color,
     )?;
-    let _ = scan_account_logs(&db, &acc);
+    let outcome = scan_account_logs(&db, &acc).unwrap_or_default();
+    notify_new_accounts(&app, &outcome.new_accounts);
     evaluate_alerts_and_tray(&app, &db);
     let _ = app.emit("snapshots-updated", ());
     Ok(acc)
@@ -65,7 +81,8 @@ pub fn update_account(
         input.path,
         input.color,
     )?;
-    let _ = scan_account_logs(&db, &acc);
+    let outcome = scan_account_logs(&db, &acc).unwrap_or_default();
+    notify_new_accounts(&app, &outcome.new_accounts);
     evaluate_alerts_and_tray(&app, &db);
     let _ = app.emit("snapshots-updated", ());
     Ok(acc)
@@ -73,6 +90,49 @@ pub fn update_account(
 
 #[tauri::command]
 pub fn delete_account(app: AppHandle, db: State<DbState>, id: String) -> Result<(), String> {
+    let all_before = db.list_accounts()?;
+    if let Some(target) = all_before.iter().find(|a| a.id == id) {
+        if target.provider == "codex" && target.source == "codex_home" {
+            if let Some(ref p) = target.path {
+                let key = normalize_path_key(Path::new(p));
+                if let Some(anchor) = target.weekly_anchor {
+                    let mut ignored_anchors: Vec<IgnoredAnchor> =
+                        db.get_json_setting("ignored_codex_anchors")?;
+                    if !ignored_anchors
+                        .iter()
+                        .any(|ig| ig.path == key && ig.anchor == anchor)
+                    {
+                        ignored_anchors.push(IgnoredAnchor {
+                            path: key.clone(),
+                            anchor,
+                        });
+                        db.set_json_setting("ignored_codex_anchors", &ignored_anchors)?;
+                    }
+                }
+
+                let has_sibling = all_before.iter().any(|other| {
+                    other.id != id
+                        && other.provider == "codex"
+                        && other.source == "codex_home"
+                        && other
+                            .path
+                            .as_deref()
+                            .map(|op| normalize_path_key(Path::new(op)) == key)
+                            .unwrap_or(false)
+                });
+
+                if !has_sibling {
+                    let mut ignored_paths: Vec<String> =
+                        db.get_json_setting("ignored_codex_paths")?;
+                    if !ignored_paths.contains(&key) {
+                        ignored_paths.push(key);
+                        db.set_json_setting("ignored_codex_paths", &ignored_paths)?;
+                    }
+                }
+            }
+        }
+    }
+
     db.delete_account(&id)?;
     evaluate_alerts_and_tray(&app, &db);
     let _ = app.emit("snapshots-updated", ());
@@ -151,30 +211,22 @@ pub fn rescan_account(
         .into_iter()
         .find(|a| a.id == account_id)
         .ok_or_else(|| "Account not found".to_string())?;
-    let count = scan_account_logs(&db, &acc)?;
+    let outcome = scan_account_logs(&db, &acc)?;
+    notify_new_accounts(&app, &outcome.new_accounts);
     evaluate_alerts_and_tray(&app, &db);
     let _ = app.emit("snapshots-updated", ());
-    Ok(count)
+    Ok(outcome.inserted)
 }
 
 #[tauri::command]
 pub fn rescan_all(app: AppHandle, db: State<DbState>) -> Result<usize, String> {
-    let count = scan_all_accounts(&db)?;
+    let discovered = discover_and_register_codex_accounts(&db).unwrap_or_default();
+    notify_new_accounts(&app, &discovered);
+    let outcome = scan_all_accounts(&db)?;
+    notify_new_accounts(&app, &outcome.new_accounts);
     evaluate_alerts_and_tray(&app, &db);
     let _ = app.emit("snapshots-updated", ());
-    Ok(count)
-}
-
-fn normalize_path_key(path: &Path) -> String {
-    let raw = path.to_string_lossy().to_string();
-    #[cfg(target_os = "windows")]
-    {
-        raw.trim_end_matches(['\\', '/']).to_lowercase()
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        raw.trim_end_matches('/').to_string()
-    }
+    Ok(outcome.inserted)
 }
 
 fn collect_codex_home_candidates() -> Vec<PathBuf> {
@@ -254,14 +306,18 @@ pub fn discover_and_register_codex_accounts(db: &DbState) -> Result<Vec<Account>
         .filter_map(|acc| acc.path.as_deref())
         .map(|p| normalize_path_key(Path::new(p)))
         .collect();
+    let ignored_paths: HashSet<String> = db
+        .get_json_setting::<Vec<String>>("ignored_codex_paths")?
+        .into_iter()
+        .collect();
 
     let candidates = collect_codex_home_candidates();
-    let mut added = Vec::new();
+    let mut added_ids: HashSet<String> = HashSet::new();
     let mut color_idx = existing.len();
 
     for dir in candidates {
         let key = normalize_path_key(&dir);
-        if existing_paths.contains(&key) {
+        if existing_paths.contains(&key) || ignored_paths.contains(&key) {
             continue;
         }
         let label = make_codex_label(&dir);
@@ -276,12 +332,26 @@ pub fn discover_and_register_codex_accounts(db: &DbState) -> Result<Vec<Account>
             Some(path_str),
             color,
         )?;
-        let _ = scan_account_logs(db, &acc);
+        db.set_auto_label(&acc.id, true)?;
+        added_ids.insert(acc.id.clone());
+
+        if let Ok(outcome) = scan_account_logs(db, &acc) {
+            for split_acc in outcome.new_accounts {
+                added_ids.insert(split_acc.id);
+            }
+        }
         existing_paths.insert(key);
-        added.push(acc);
     }
 
-    Ok(added)
+    if added_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    Ok(db
+        .list_accounts()?
+        .into_iter()
+        .filter(|a| added_ids.contains(&a.id))
+        .collect())
 }
 
 #[tauri::command]
@@ -289,8 +359,11 @@ pub fn auto_discover_codex_accounts(
     app: AppHandle,
     db: State<DbState>,
 ) -> Result<Vec<Account>, String> {
+    // Explicit manual trigger clears ignored paths so previously removed folders can be re-added on request
+    db.set_json_setting::<Vec<String>>("ignored_codex_paths", &Vec::new())?;
     let added = discover_and_register_codex_accounts(&db)?;
     if !added.is_empty() {
+        notify_new_accounts(&app, &added);
         evaluate_alerts_and_tray(&app, &db);
         let _ = app.emit("snapshots-updated", ());
     }

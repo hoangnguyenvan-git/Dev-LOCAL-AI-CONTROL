@@ -8,7 +8,7 @@ import {
   ScanSearch,
   Settings,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AccountModal } from "./components/AccountModal";
 import { ManualEntryModal } from "./components/ManualEntryModal";
 import { useQuotaMonitor } from "./hooks/useQuotaMonitor";
@@ -52,6 +52,29 @@ export function App() {
       // ignore storage errors
     }
   };
+
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    let timer: number | undefined;
+    void api
+      .onAccountsAutoAdded((labels) => {
+        if (labels.length > 0) {
+          setDiscoveryNotice(
+            `Đã tự động thêm ${labels.length} tài khoản Codex mới: ${labels.join(", ")}`,
+          );
+          if (timer) window.clearTimeout(timer);
+          timer = window.setTimeout(() => setDiscoveryNotice(null), 6000);
+          void refresh();
+        }
+      })
+      .then((fn) => {
+        unlisten = fn;
+      });
+    return () => {
+      if (unlisten) unlisten();
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [refresh]);
 
   const handleOpenAdd = () => {
     setEditingAccount(null);

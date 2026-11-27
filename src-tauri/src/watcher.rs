@@ -1,13 +1,24 @@
-use crate::codex_parser::read_jsonl_incremental;
-use crate::db::{Account, AccountStatus, AppSettings, DbState, SnapshotRecord};
-use chrono::Utc;
+use crate::account_router::{make_auto_label, normalize_path_key, route_record, KnownIdentity, RouteDecision};
+use crate::codex_parser::{read_jsonl_incremental, ParsedRateLimits};
+use crate::db::{Account, AccountStatus, AppSettings, DbState, IgnoredAnchor, SnapshotRecord};
+use chrono::{DateTime, Utc};
 use notify::{Config, Event, RecommendedWatcher, RecursiveMode, Watcher};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_notification::NotificationExt;
+
+#[derive(Debug, Default)]
+pub struct ScanOutcome {
+    pub inserted: usize,
+    pub new_accounts: Vec<Account>,
+}
+
+const AUTO_PALETTE: [&str; 6] = [
+    "#6366F1", "#0EA5E9", "#10B981", "#8B5CF6", "#F59E0B", "#EC4899",
+];
 
 fn collect_jsonl_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let entries = match std::fs::read_dir(dir) {
@@ -25,35 +36,183 @@ fn collect_jsonl_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Scans `<CODEX_HOME>/sessions/**/*.jsonl` read-only using stored byte offsets.
+#[derive(Default, Clone)]
+struct TouchedIdentity {
+    anchor: Option<i64>,
+    plan: Option<String>,
+    last_captured_at: Option<String>,
+}
+
+/// Scans `<CODEX_HOME>/sessions/**/*.jsonl` read-only using stored byte offsets,
+/// routing records across accounts sharing the same `CODEX_HOME` and splitting
+/// automatically when a distinct unexpired weekly reset anchor is observed.
 /// Never touches `auth.json` or any credential files.
-pub fn scan_account_logs(db: &DbState, account: &Account) -> Result<usize, String> {
-    if account.provider != "codex" || account.source != "codex_home" {
-        return Ok(0);
-    }
-
-    let Some(base_path) = account.path.as_deref() else {
-        return Ok(0);
-    };
-
+pub fn scan_codex_home(db: &DbState, base_path: &str) -> Result<ScanOutcome, String> {
     let sessions_dir = Path::new(base_path).join("sessions");
     if !sessions_dir.exists() || !sessions_dir.is_dir() {
-        return Ok(0);
+        return Ok(ScanOutcome::default());
     }
+
+    let target_key = normalize_path_key(Path::new(base_path));
+    let all_accounts = db.list_accounts()?;
+    let matching_accounts: Vec<&Account> = all_accounts
+        .iter()
+        .filter(|a| {
+            a.provider == "codex"
+                && a.source == "codex_home"
+                && a.path
+                    .as_deref()
+                    .map(|p| normalize_path_key(Path::new(p)) == target_key)
+                    .unwrap_or(false)
+        })
+        .collect();
+
+    if matching_accounts.is_empty() {
+        return Ok(ScanOutcome::default());
+    }
+
+    let mut total_account_count = all_accounts.len();
+    let mut known: Vec<KnownIdentity> = matching_accounts
+        .iter()
+        .map(|a| {
+            let last_seen_unix = a
+                .last_seen_at
+                .as_deref()
+                .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+                .map(|dt| dt.timestamp())
+                .unwrap_or(0);
+            KnownIdentity {
+                account_id: a.id.clone(),
+                weekly_anchor: a.weekly_anchor,
+                last_seen_unix,
+            }
+        })
+        .collect();
+
+    let mut active_id = known
+        .iter()
+        .max_by_key(|k| k.last_seen_unix)
+        .map(|k| k.account_id.clone());
+
+    let ignored_all: Vec<IgnoredAnchor> = db.get_json_setting("ignored_codex_anchors")?;
+    let ignored_anchors: Vec<i64> = ignored_all
+        .into_iter()
+        .filter(|ig| ig.path == target_key)
+        .map(|ig| ig.anchor)
+        .collect();
 
     let mut files = Vec::new();
     collect_jsonl_files(&sessions_dir, &mut files);
     files.sort();
 
     let mut total_inserted = 0usize;
+    let mut new_account_ids: Vec<String> = Vec::new();
+    let mut touched: HashMap<String, TouchedIdentity> = HashMap::new();
+
     for file_path in files {
         let key = file_path.to_string_lossy().to_string();
         let start_offset = db.get_file_offset(&key)?;
         match read_jsonl_incremental(&file_path, start_offset) {
             Ok((next_offset, parsed)) => {
                 if !parsed.is_empty() {
-                    let count = db.insert_parsed_snapshots(&account.id, &key, &parsed)?;
-                    total_inserted += count;
+                    let mut batches: Vec<(String, Vec<ParsedRateLimits>)> = Vec::new();
+
+                    for rec in parsed {
+                        let weekly_w = rec
+                            .windows
+                            .iter()
+                            .find(|w| w.window == "weekly")
+                            .map(|w| w.resets_at);
+                        let captured_unix = DateTime::parse_from_rfc3339(&rec.captured_at)
+                            .map(|dt| dt.timestamp())
+                            .unwrap_or_else(|_| Utc::now().timestamp());
+
+                        let decision = route_record(
+                            &known,
+                            weekly_w,
+                            captured_unix,
+                            active_id.as_deref(),
+                            &ignored_anchors,
+                        );
+
+                        let target_id = match decision {
+                            RouteDecision::Existing {
+                                account_id,
+                                new_anchor,
+                            } => {
+                                if let Some(k) =
+                                    known.iter_mut().find(|k| k.account_id == account_id)
+                                {
+                                    if let Some(a) = new_anchor {
+                                        k.weekly_anchor = Some(a);
+                                    }
+                                    k.last_seen_unix = k.last_seen_unix.max(captured_unix);
+                                }
+                                active_id = Some(account_id.clone());
+
+                                let entry = touched.entry(account_id.clone()).or_default();
+                                if let Some(a) = new_anchor {
+                                    entry.anchor = Some(a);
+                                }
+                                if let Some(ref plan) = rec.plan_type {
+                                    entry.plan = Some(plan.clone());
+                                }
+                                entry.last_captured_at = Some(rec.captured_at.clone());
+
+                                account_id
+                            }
+                            RouteDecision::NewAccount { anchor } => {
+                                let color =
+                                    AUTO_PALETTE[total_account_count % AUTO_PALETTE.len()]
+                                        .to_string();
+                                total_account_count += 1;
+                                let placeholder = make_auto_label(
+                                    rec.plan_type.as_deref(),
+                                    total_account_count,
+                                    Some(anchor),
+                                );
+                                let new_acc = db.add_account(
+                                    placeholder,
+                                    "codex".to_string(),
+                                    "codex_home".to_string(),
+                                    Some(base_path.to_string()),
+                                    color,
+                                )?;
+                                db.set_auto_label(&new_acc.id, true)?;
+
+                                known.push(KnownIdentity {
+                                    account_id: new_acc.id.clone(),
+                                    weekly_anchor: Some(anchor),
+                                    last_seen_unix: captured_unix,
+                                });
+                                active_id = Some(new_acc.id.clone());
+                                new_account_ids.push(new_acc.id.clone());
+
+                                let entry = touched.entry(new_acc.id.clone()).or_default();
+                                entry.anchor = Some(anchor);
+                                if let Some(ref plan) = rec.plan_type {
+                                    entry.plan = Some(plan.clone());
+                                }
+                                entry.last_captured_at = Some(rec.captured_at.clone());
+
+                                new_acc.id
+                            }
+                            RouteDecision::Ignore => continue,
+                        };
+
+                        if let Some((last_id, group)) = batches.last_mut() {
+                            if *last_id == target_id {
+                                group.push(rec);
+                                continue;
+                            }
+                        }
+                        batches.push((target_id, vec![rec]));
+                    }
+
+                    for (acct_id, group) in batches {
+                        let count = db.insert_parsed_snapshots(&acct_id, &key, &group)?;
+                        total_inserted += count;
+                    }
                 }
                 if next_offset != start_offset {
                     db.set_file_offset(&key, next_offset)?;
@@ -63,16 +222,95 @@ pub fn scan_account_logs(db: &DbState, account: &Account) -> Result<usize, Strin
         }
     }
 
-    Ok(total_inserted)
+    for (acct_id, state) in &touched {
+        db.set_account_identity(
+            acct_id,
+            state.anchor,
+            state.plan.clone(),
+            state.last_captured_at.clone(),
+        )?;
+    }
+
+    if !touched.is_empty() {
+        let updated_accounts = db.list_accounts()?;
+        let mut codex_ordinal = 0usize;
+        for acc in &updated_accounts {
+            if acc.provider == "codex" {
+                codex_ordinal += 1;
+                if touched.contains_key(&acc.id) && acc.auto_label {
+                    let next_label = make_auto_label(
+                        acc.plan_type.as_deref(),
+                        codex_ordinal,
+                        acc.weekly_anchor,
+                    );
+                    if next_label != acc.label {
+                        db.set_label(&acc.id, &next_label)?;
+                    }
+                }
+            }
+        }
+    }
+
+    let new_accounts = if new_account_ids.is_empty() {
+        Vec::new()
+    } else {
+        let new_set: HashSet<String> = new_account_ids.into_iter().collect();
+        db.list_accounts()?
+            .into_iter()
+            .filter(|a| new_set.contains(&a.id))
+            .collect()
+    };
+
+    Ok(ScanOutcome {
+        inserted: total_inserted,
+        new_accounts,
+    })
 }
 
-pub fn scan_all_accounts(db: &DbState) -> Result<usize, String> {
-    let accounts = db.list_accounts()?;
-    let mut total = 0usize;
-    for acc in accounts {
-        total += scan_account_logs(db, &acc)?;
+pub fn scan_account_logs(db: &DbState, account: &Account) -> Result<ScanOutcome, String> {
+    if account.provider != "codex" || account.source != "codex_home" {
+        return Ok(ScanOutcome::default());
     }
-    Ok(total)
+
+    let Some(base_path) = account.path.as_deref() else {
+        return Ok(ScanOutcome::default());
+    };
+
+    scan_codex_home(db, base_path)
+}
+
+pub fn scan_all_accounts(db: &DbState) -> Result<ScanOutcome, String> {
+    let accounts = db.list_accounts()?;
+    let mut seen_paths = HashSet::new();
+    let mut combined = ScanOutcome::default();
+
+    for acc in accounts {
+        if acc.provider == "codex" && acc.source == "codex_home" {
+            if let Some(ref p) = acc.path {
+                let key = normalize_path_key(Path::new(p));
+                if seen_paths.insert(key) {
+                    let outcome = scan_codex_home(db, p)?;
+                    combined.inserted += outcome.inserted;
+                    combined.new_accounts.extend(outcome.new_accounts);
+                }
+            }
+        }
+    }
+    Ok(combined)
+}
+
+pub fn notify_new_accounts(app: &AppHandle, accounts: &[Account]) {
+    if accounts.is_empty() {
+        return;
+    }
+    let labels: Vec<String> = accounts.iter().map(|a| a.label.clone()).collect();
+    let _ = app
+        .notification()
+        .builder()
+        .title("Quota Pulse — Phát hiện tài khoản Codex mới")
+        .body(labels.join(", "))
+        .show();
+    let _ = app.emit("accounts-auto-added", labels);
 }
 
 fn check_window_alerts(
@@ -233,11 +471,19 @@ pub fn spawn_background_watcher(app: AppHandle) {
 
         {
             let db = app.state::<DbState>();
+            let discovered = crate::commands::discover_and_register_codex_accounts(&db)
+                .unwrap_or_default();
+            notify_new_accounts(&app, &discovered);
+
             if let Ok(accounts) = db.list_accounts() {
                 sync_watched_dirs(&mut watcher, &mut watched_dirs, &accounts);
             }
-            let _ = scan_all_accounts(&db);
+            let outcome = scan_all_accounts(&db).unwrap_or_default();
+            notify_new_accounts(&app, &outcome.new_accounts);
             evaluate_alerts_and_tray(&app, &db);
+            if outcome.inserted > 0 || !discovered.is_empty() || !outcome.new_accounts.is_empty() {
+                let _ = app.emit("snapshots-updated", ());
+            }
         }
 
         loop {
@@ -258,14 +504,23 @@ pub fn spawn_background_watcher(app: AppHandle) {
             };
 
             let db = app.state::<DbState>();
+            let discovered = crate::commands::discover_and_register_codex_accounts(&db)
+                .unwrap_or_default();
+            notify_new_accounts(&app, &discovered);
+
             if let Ok(accounts) = db.list_accounts() {
                 sync_watched_dirs(&mut watcher, &mut watched_dirs, &accounts);
             }
 
-            let inserted = scan_all_accounts(&db).unwrap_or(0);
+            let outcome = scan_all_accounts(&db).unwrap_or_default();
+            notify_new_accounts(&app, &outcome.new_accounts);
             evaluate_alerts_and_tray(&app, &db);
 
-            if inserted > 0 || got_fs_event {
+            if outcome.inserted > 0
+                || got_fs_event
+                || !discovered.is_empty()
+                || !outcome.new_accounts.is_empty()
+            {
                 let _ = app.emit("snapshots-updated", ());
             }
         }

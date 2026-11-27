@@ -1,3 +1,4 @@
+pub mod account_router;
 pub mod codex_parser;
 pub mod commands;
 pub mod db;
@@ -36,13 +37,6 @@ pub fn run() {
                 .map_err(|e| format!("Could not resolve app data dir: {e}"))?;
             let db_path = data_dir.join("quota_pulse.db");
             let db_state = DbState::open(&db_path)?;
-            if db_state
-                .list_accounts()
-                .map(|list| list.is_empty())
-                .unwrap_or(false)
-            {
-                let _ = commands::discover_and_register_codex_accounts(&db_state);
-            }
             app.manage(db_state);
 
             let show_item = MenuItem::with_id(app, "show", "Mở Quota Pulse", true, None::<&str>)?;

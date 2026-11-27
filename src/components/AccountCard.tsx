@@ -17,6 +17,7 @@ import {
   type AppSettings,
   type DisplayMode,
 } from "../lib/types";
+import { AnimatedQuotaBar } from "./AnimatedQuotaBar";
 import { RingGauge } from "./RingGauge";
 
 interface AccountCardProps {
@@ -25,6 +26,7 @@ interface AccountCardProps {
   displayMode: DisplayMode;
   nowUnix: number;
   isRecommended: boolean;
+  index?: number;
   onRescan: (accountId: string) => void;
   onManualEntry: (account: Account) => void;
   onEdit: (account: Account) => void;
@@ -37,6 +39,7 @@ export function AccountCard({
   displayMode,
   nowUnix,
   isRecommended,
+  index,
   onRescan,
   onManualEntry,
   onEdit,
@@ -56,7 +59,7 @@ export function AccountCard({
       layout
       initial={{ opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.25 }}
+      transition={{ duration: 0.35, delay: (index ?? 0) * 0.06, type: "spring" }}
       className={`soft-card soft-card-hover relative flex flex-col justify-between rounded-3xl p-5 ${
         isRecommended ? "ring-2 ring-indigo-400/70" : ""
       }`}
@@ -115,6 +118,12 @@ export function AccountCard({
             >
               {isManual ? STRINGS.badges.manualSource : STRINGS.badges.codexHome}
             </span>
+
+            {account.autoLabel && (
+              <span className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 font-medium text-slate-500">
+                Tên tự động · bấm bút để đổi
+              </span>
+            )}
           </div>
         </div>
 
@@ -139,6 +148,24 @@ export function AccountCard({
         <RingGauge
           title={STRINGS.windows.weekly}
           windowState={ww}
+          settings={settings}
+          displayMode={displayMode}
+        />
+      </div>
+
+      {/* Animated Quota Bars */}
+      <div className="mt-4 space-y-3.5 rounded-2xl border border-slate-200/70 bg-white/70 p-3.5">
+        <AnimatedQuotaBar
+          label={STRINGS.windows.fiveHour}
+          windowState={w5}
+          windowSeconds={18000}
+          settings={settings}
+          displayMode={displayMode}
+        />
+        <AnimatedQuotaBar
+          label={STRINGS.windows.weekly}
+          windowState={ww}
+          windowSeconds={604800}
           settings={settings}
           displayMode={displayMode}
         />

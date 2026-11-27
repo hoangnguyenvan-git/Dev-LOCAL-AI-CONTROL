@@ -1,5 +1,5 @@
-import { motion, useReducedMotion } from "framer-motion";
-import { useId } from "react";
+import { motion, useReducedMotion, useSpring, useTransform } from "framer-motion";
+import { useEffect, useId } from "react";
 import { STRINGS } from "../lib/i18n";
 import {
   formatCountdown,
@@ -49,7 +49,22 @@ export function RingGauge({ title, windowState, settings, displayMode }: RingGau
 
   const usedPct = windowState.hasData ? Math.min(100, Math.max(0, windowState.usedPercent)) : 0;
   const shownPct = windowState.hasData ? formatDisplayPercent(usedPct, displayMode) : 0;
-  const dashOffset = circumference - (shownPct / 100) * circumference;
+  const decimals = shownPct % 1 === 0 ? 0 : 1;
+
+  const angle = useSpring(0, { stiffness: 100, damping: 18 });
+  const offset = useTransform(angle, (a) => circumference * (1 - a / 360));
+  const cx = useTransform(angle, (a) => size / 2 + radius * Math.cos((a * Math.PI) / 180));
+  const cy = useTransform(angle, (a) => size / 2 + radius * Math.sin((a * Math.PI) / 180));
+  const pctText = useTransform(angle, (a) => `${Math.max(0, a / 3.6).toFixed(decimals)}%`);
+
+  useEffect(() => {
+    const targetAngle = windowState.hasData ? shownPct * 3.6 : 0;
+    if (shouldReduceMotion) {
+      angle.jump(targetAngle);
+    } else {
+      angle.set(targetAngle);
+    }
+  }, [angle, shownPct, windowState.hasData, shouldReduceMotion]);
 
   const tier = getStatusTier(usedPct, settings);
   const palette = TIER_COLORS[tier];
@@ -72,6 +87,17 @@ export function RingGauge({ title, windowState, settings, displayMode }: RingGau
           <circle
             cx={size / 2}
             cy={size / 2}
+            r={radius + 7}
+            fill="none"
+            stroke="rgba(148, 163, 184, 0.35)"
+            strokeWidth={1.5}
+            strokeDasharray="2 6"
+            className="animate-spin-slow"
+          />
+
+          <circle
+            cx={size / 2}
+            cy={size / 2}
             r={radius}
             fill="none"
             stroke="rgba(203, 213, 225, 0.55)"
@@ -88,28 +114,35 @@ export function RingGauge({ title, windowState, settings, displayMode }: RingGau
               strokeWidth={stroke}
               strokeLinecap="round"
               strokeDasharray={circumference}
-              initial={{ strokeDashoffset: circumference }}
-              animate={{ strokeDashoffset: dashOffset }}
-              transition={
-                shouldReduceMotion
-                  ? { duration: 0 }
-                  : { type: "spring", stiffness: 100, damping: 18 }
-              }
+              style={{ strokeDashoffset: offset }}
               className={`animate-ring-breathe ${palette.glow}`}
+            />
+          )}
+
+          {windowState.hasData && shownPct >= 1 && (
+            <motion.circle
+              cx={cx}
+              cy={cy}
+              r={stroke / 2 + 1.5}
+              fill="white"
+              stroke={palette.end}
+              strokeWidth={2.5}
             />
           )}
         </svg>
 
         <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-          <span
-            className={`font-mono-tabular text-2xl font-bold tracking-tight ${
-              windowState.hasData ? palette.text : "text-slate-400"
-            }`}
-          >
-            {windowState.hasData
-              ? `${shownPct.toFixed(shownPct % 1 === 0 ? 0 : 1)}%`
-              : "--"}
-          </span>
+          {windowState.hasData ? (
+            <motion.span
+              className={`font-mono-tabular text-2xl font-bold tracking-tight ${palette.text}`}
+            >
+              {pctText}
+            </motion.span>
+          ) : (
+            <span className="font-mono-tabular text-2xl font-bold tracking-tight text-slate-400">
+              --
+            </span>
+          )}
           <span className="text-xs font-medium text-slate-500">
             {displayMode === "remaining" ? "còn lại" : "đã dùng"}
           </span>

@@ -1,10 +1,17 @@
 use crate::codex_parser::ParsedRateLimits;
 use chrono::Utc;
-use rusqlite::{params, Connection, OptionalExtension};
-use serde::{Deserialize, Serialize};
+use rusqlite::{params, Connection, OptionalExtension, Row};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::path::Path;
 use std::sync::Mutex;
 use uuid::Uuid;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IgnoredAnchor {
+    pub path: String,
+    pub anchor: i64,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -16,6 +23,10 @@ pub struct Account {
     pub path: Option<String>,
     pub color: String,
     pub created_at: String,
+    pub weekly_anchor: Option<i64>,
+    pub plan_type: Option<String>,
+    pub last_seen_at: Option<String>,
+    pub auto_label: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -132,8 +143,55 @@ impl DbState {
         )
         .map_err(|e| format!("Failed to initialize DB schema: {e}"))?;
 
+        Self::ensure_column(&conn, "accounts", "weekly_anchor", "INTEGER")?;
+        Self::ensure_column(&conn, "accounts", "plan_type", "TEXT")?;
+        Self::ensure_column(&conn, "accounts", "last_seen_at", "TEXT")?;
+        Self::ensure_column(
+            &conn,
+            "accounts",
+            "auto_label",
+            "INTEGER NOT NULL DEFAULT 0",
+        )?;
+
         Ok(Self {
             conn: Mutex::new(conn),
+        })
+    }
+
+    fn ensure_column(
+        conn: &Connection,
+        table: &str,
+        column: &str,
+        decl: &str,
+    ) -> Result<(), String> {
+        let pragma = format!("PRAGMA table_info({table})");
+        let mut stmt = conn.prepare(&pragma).map_err(|e| e.to_string())?;
+        let exists = stmt
+            .query_map([], |row| row.get::<_, String>(1))
+            .map_err(|e| e.to_string())?
+            .flatten()
+            .any(|name| name == column);
+
+        if !exists {
+            let alter = format!("ALTER TABLE {table} ADD COLUMN {column} {decl}");
+            conn.execute(&alter, []).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    fn row_to_account(row: &Row) -> rusqlite::Result<Account> {
+        Ok(Account {
+            id: row.get(0)?,
+            label: row.get(1)?,
+            provider: row.get(2)?,
+            source: row.get(3)?,
+            path: row.get(4)?,
+            color: row.get(5)?,
+            created_at: row.get(6)?,
+            weekly_anchor: row.get(7)?,
+            plan_type: row.get(8)?,
+            last_seen_at: row.get(9)?,
+            auto_label: row.get::<_, i64>(10).unwrap_or(0) != 0,
         })
     }
 
@@ -141,23 +199,14 @@ impl DbState {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn
             .prepare(
-                "SELECT id, label, provider, source, path, color, created_at
+                "SELECT id, label, provider, source, path, color, created_at,
+                        weekly_anchor, plan_type, last_seen_at, auto_label
                  FROM accounts ORDER BY created_at ASC",
             )
             .map_err(|e| e.to_string())?;
 
         let rows = stmt
-            .query_map([], |row| {
-                Ok(Account {
-                    id: row.get(0)?,
-                    label: row.get(1)?,
-                    provider: row.get(2)?,
-                    source: row.get(3)?,
-                    path: row.get(4)?,
-                    color: row.get(5)?,
-                    created_at: row.get(6)?,
-                })
-            })
+            .query_map([], Self::row_to_account)
             .map_err(|e| e.to_string())?;
 
         let mut out = Vec::new();
@@ -202,6 +251,10 @@ impl DbState {
             path: clean_path,
             color,
             created_at,
+            weekly_anchor: None,
+            plan_type: None,
+            last_seen_at: None,
+            auto_label: false,
         })
     }
 
@@ -226,7 +279,8 @@ impl DbState {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let updated = conn
             .execute(
-                "UPDATE accounts SET label = ?1, provider = ?2, source = ?3, path = ?4, color = ?5
+                "UPDATE accounts
+                 SET label = ?1, provider = ?2, source = ?3, path = ?4, color = ?5, auto_label = 0
                  WHERE id = ?6",
                 params![label, provider, source, clean_path, color, id],
             )
@@ -238,23 +292,83 @@ impl DbState {
 
         let acc = conn
             .query_row(
-                "SELECT id, label, provider, source, path, color, created_at FROM accounts WHERE id = ?1",
+                "SELECT id, label, provider, source, path, color, created_at,
+                        weekly_anchor, plan_type, last_seen_at, auto_label
+                 FROM accounts WHERE id = ?1",
                 params![id],
-                |row| {
-                    Ok(Account {
-                        id: row.get(0)?,
-                        label: row.get(1)?,
-                        provider: row.get(2)?,
-                        source: row.get(3)?,
-                        path: row.get(4)?,
-                        color: row.get(5)?,
-                        created_at: row.get(6)?,
-                    })
-                },
+                Self::row_to_account,
             )
             .map_err(|e| e.to_string())?;
 
         Ok(acc)
+    }
+
+    pub fn set_account_identity(
+        &self,
+        id: &str,
+        weekly_anchor: Option<i64>,
+        plan_type: Option<String>,
+        last_seen_at: Option<String>,
+    ) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "UPDATE accounts
+             SET weekly_anchor = COALESCE(?1, weekly_anchor),
+                 plan_type = COALESCE(?2, plan_type),
+                 last_seen_at = COALESCE(?3, last_seen_at)
+             WHERE id = ?4",
+            params![weekly_anchor, plan_type, last_seen_at, id],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn set_auto_label(&self, id: &str, auto_label: bool) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "UPDATE accounts SET auto_label = ?1 WHERE id = ?2",
+            params![if auto_label { 1 } else { 0 }, id],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn set_label(&self, id: &str, label: &str) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "UPDATE accounts SET label = ?1 WHERE id = ?2",
+            params![label, id],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn get_json_setting<T: DeserializeOwned + Default>(&self, key: &str) -> Result<T, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let raw: Option<String> = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = ?1",
+                params![key],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        match raw {
+            Some(json) => Ok(serde_json::from_str(&json).unwrap_or_default()),
+            None => Ok(T::default()),
+        }
+    }
+
+    pub fn set_json_setting<T: Serialize>(&self, key: &str, value: &T) -> Result<(), String> {
+        let json = serde_json::to_string(value).map_err(|e| e.to_string())?;
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, json],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
     }
 
     pub fn delete_account(&self, id: &str) -> Result<(), String> {

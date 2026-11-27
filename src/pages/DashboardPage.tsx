@@ -162,7 +162,7 @@ export function DashboardPage({
                 statuses.length >= 2 ? "md:grid-cols-2" : ""
               }`}
             >
-              {statuses.map((st) => (
+              {statuses.map((st, idx) => (
                 <AccountCard
                   key={st.account.id}
                   status={st}
@@ -170,6 +170,7 @@ export function DashboardPage({
                   displayMode={displayMode}
                   nowUnix={nowUnix}
                   isRecommended={bestChoice?.status.account.id === st.account.id}
+                  index={idx}
                   onRescan={onRescan}
                   onManualEntry={onManualEntry}
                   onEdit={onEditAccount}

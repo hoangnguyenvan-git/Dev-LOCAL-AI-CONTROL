@@ -130,6 +130,57 @@
   animation: ringBreathe 3.2s ease-in-out infinite;
 }
 
+@keyframes barStripes {
+  from {
+    background-position: 0 0;
+  }
+  to {
+    background-position: 20px 0;
+  }
+}
+
+.animate-bar-stripes {
+  background-image: linear-gradient(
+    -45deg,
+    rgba(255, 255, 255, 0.28) 25%,
+    transparent 25%,
+    transparent 50%,
+    rgba(255, 255, 255, 0.28) 50%,
+    rgba(255, 255, 255, 0.28) 75%,
+    transparent 75%,
+    transparent
+  );
+  background-size: 20px 20px;
+  animation: barStripes 1.1s linear infinite;
+}
+
+@keyframes capPulse {
+  0% {
+    transform: scale(1);
+    opacity: 0.55;
+  }
+  100% {
+    transform: scale(2.2);
+    opacity: 0;
+  }
+}
+
+.animate-cap-pulse {
+  animation: capPulse 1.8s ease-out infinite;
+}
+
+@keyframes spinSlow {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.animate-spin-slow {
+  animation: spinSlow 18s linear infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
 .soft-card {
   background: rgba(255, 255, 255, 0.94);
   backdrop-filter: blur(16px);
@@ -163,7 +214,10 @@
   .animate-aurora-3,
   .animate-gradient-flow,
   .animate-bar-shimmer,
-  .animate-ring-breathe {
+  .animate-ring-breathe,
+  .animate-bar-stripes,
+  .animate-cap-pulse,
+  .animate-spin-slow {
     animation: none !important;
     transition: none !important;
     transform: none !important;
