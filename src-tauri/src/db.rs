@@ -1,10 +1,20 @@
 use crate::codex_parser::ParsedRateLimits;
-use chrono::Utc;
+use chrono::{DateTime, SecondsFormat, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::sync::Mutex;
 use uuid::Uuid;
+
+pub fn normalize_utc_iso(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Ok(dt) = DateTime::parse_from_rfc3339(trimmed) {
+        return dt
+            .with_timezone(&Utc)
+            .to_rfc3339_opts(SecondsFormat::Millis, true);
+    }
+    trimmed.to_string()
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -50,6 +60,8 @@ pub struct AppSettings {
     pub notify_on_reset: bool,
     pub accent_theme: String,
     pub poll_interval_secs: u64,
+    #[serde(default)]
+    pub sync_folder_path: Option<String>,
 }
 
 impl Default for AppSettings {
@@ -62,6 +74,7 @@ impl Default for AppSettings {
             notify_on_reset: true,
             accent_theme: "cyan".to_string(),
             poll_interval_secs: 30,
+            sync_folder_path: None,
         }
     }
 }
@@ -176,7 +189,7 @@ impl DbState {
         color: String,
     ) -> Result<Account, String> {
         let id = Uuid::new_v4().to_string();
-        let created_at = Utc::now().to_rfc3339();
+        let created_at = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
         let clean_path = path.and_then(|p| {
             let trimmed = p.trim().to_string();
             if trimmed.is_empty() {
@@ -314,11 +327,12 @@ impl DbState {
                 .map_err(|e| e.to_string())?;
 
             for rec in records {
+                let norm_ts = normalize_utc_iso(&rec.captured_at);
                 for w in &rec.windows {
                     let changed = stmt
                         .execute(params![
                             account_id,
-                            rec.captured_at,
+                            norm_ts,
                             w.window,
                             w.used_percent,
                             w.resets_at,
@@ -342,7 +356,7 @@ impl DbState {
         resets_at: i64,
         plan_type: Option<String>,
     ) -> Result<(), String> {
-        let captured_at = Utc::now().to_rfc3339();
+        let captured_at = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         conn.execute(
             "INSERT OR IGNORE INTO snapshots
@@ -362,6 +376,93 @@ impl DbState {
         Ok(())
     }
 
+    pub fn insert_synced_snapshot(
+        &self,
+        account_id: &str,
+        captured_at: &str,
+        window: &str,
+        used_percent: f64,
+        resets_at: i64,
+        plan_type: Option<&str>,
+        source_file: &str,
+    ) -> Result<bool, String> {
+        let norm_ts = normalize_utc_iso(captured_at);
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let changed = conn
+            .execute(
+                "INSERT OR IGNORE INTO snapshots
+                 (account_id, captured_at, window, used_percent, resets_at, plan_type, source_file)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![
+                    account_id,
+                    norm_ts,
+                    window,
+                    used_percent.clamp(0.0, 100.0),
+                    resets_at,
+                    plan_type,
+                    source_file
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(changed > 0)
+    }
+
+    pub fn list_recent_snapshots_all(&self, cutoff_iso: &str) -> Result<Vec<SnapshotRecord>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, account_id, captured_at, window, used_percent, resets_at, plan_type, source_file
+                 FROM snapshots
+                 WHERE captured_at >= ?1
+                 ORDER BY captured_at ASC, id ASC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![cutoff_iso], |row| {
+                Ok(SnapshotRecord {
+                    id: row.get(0)?,
+                    account_id: row.get(1)?,
+                    captured_at: row.get(2)?,
+                    window: row.get(3)?,
+                    used_percent: row.get(4)?,
+                    resets_at: row.get(5)?,
+                    plan_type: row.get(6)?,
+                    source_file: row.get(7)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r.map_err(|e| e.to_string())?);
+        }
+        Ok(out)
+    }
+
+    pub fn get_or_create_machine_id(&self) -> Result<String, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let existing: Option<String> = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'machine_id'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        if let Some(id) = existing {
+            if !id.trim().is_empty() {
+                return Ok(id);
+            }
+        }
+        let id = Uuid::new_v4().to_string();
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('machine_id', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![id],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(id)
+    }
+
     fn fetch_latest_window(
         conn: &Connection,
         account_id: &str,
@@ -371,7 +472,7 @@ impl DbState {
             "SELECT id, account_id, captured_at, window, used_percent, resets_at, plan_type, source_file
              FROM snapshots
              WHERE account_id = ?1 AND window = ?2
-             ORDER BY captured_at DESC, id DESC
+             ORDER BY resets_at DESC, captured_at DESC, used_percent DESC, id DESC
              LIMIT 1",
             params![account_id, window],
             |row| {

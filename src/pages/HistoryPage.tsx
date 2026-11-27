@@ -1,9 +1,11 @@
+import { motion } from "framer-motion";
 import { useEffect, useMemo, useState } from "react";
 import {
   Area,
   AreaChart,
   CartesianGrid,
   Legend,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -11,10 +13,22 @@ import {
 } from "recharts";
 import { api } from "../lib/api";
 import { STRINGS } from "../lib/i18n";
-import type { AccountStatus, SnapshotRecord } from "../lib/types";
+import {
+  formatDisplayPercent,
+  type AccountStatus,
+  type AppSettings,
+  type ColorMode,
+  type DisplayMode,
+  type SnapshotRecord,
+} from "../lib/types";
+
+type TimeRange = "24h" | "7d" | "all";
 
 interface HistoryPageProps {
   statuses: AccountStatus[];
+  settings: AppSettings;
+  displayMode: DisplayMode;
+  colorMode: ColorMode;
   selectedAccountId: string | null;
   onSelectAccount: (id: string) => void;
 }
@@ -22,12 +36,21 @@ interface HistoryPageProps {
 interface ChartPoint {
   timeLabel: string;
   capturedAt: string;
-  used5h: number | null;
-  usedWeekly: number | null;
+  val5h: number | null;
+  valWeekly: number | null;
 }
+
+const RANGE_OPTIONS: { id: TimeRange; label: string }[] = [
+  { id: "24h", label: "24 giờ" },
+  { id: "7d", label: "7 ngày" },
+  { id: "all", label: "Tất cả" },
+];
 
 export function HistoryPage({
   statuses,
+  settings,
+  displayMode,
+  colorMode,
   selectedAccountId,
   onSelectAccount,
 }: HistoryPageProps) {
@@ -38,6 +61,7 @@ export function HistoryPage({
 
   const [records, setRecords] = useState<SnapshotRecord[]>([]);
   const [loading, setLoading] = useState(false);
+  const [range, setRange] = useState<TimeRange>("7d");
 
   useEffect(() => {
     if (!activeId) {
@@ -46,14 +70,26 @@ export function HistoryPage({
     }
     setLoading(true);
     void api
-      .getHistory(activeId, undefined, 300)
+      .getHistory(activeId, undefined, 500)
       .then((res) => setRecords(res))
       .finally(() => setLoading(false));
   }, [activeId]);
 
   const chartData = useMemo<ChartPoint[]>(() => {
+    const nowMs = Date.now();
+    const cutoffMs =
+      range === "24h"
+        ? nowMs - 24 * 3600 * 1000
+        : range === "7d"
+          ? nowMs - 7 * 86400 * 1000
+          : 0;
+
     const byTime = new Map<string, ChartPoint>();
     for (const r of records) {
+      const ts = Date.parse(r.capturedAt);
+      if (cutoffMs > 0 && !Number.isNaN(ts) && ts < cutoffMs) {
+        continue;
+      }
       const d = new Date(r.capturedAt);
       const timeLabel = Number.isNaN(d.getTime())
         ? r.capturedAt
@@ -67,50 +103,89 @@ export function HistoryPage({
       const existing = byTime.get(r.capturedAt) ?? {
         timeLabel,
         capturedAt: r.capturedAt,
-        used5h: null,
-        usedWeekly: null,
+        val5h: null,
+        valWeekly: null,
       };
-      if (r.window === "5h") existing.used5h = r.usedPercent;
-      if (r.window === "weekly") existing.usedWeekly = r.usedPercent;
+      const val = Number(formatDisplayPercent(r.usedPercent, displayMode).toFixed(1));
+      if (r.window === "5h") existing.val5h = val;
+      if (r.window === "weekly") existing.valWeekly = val;
       byTime.set(r.capturedAt, existing);
     }
     return Array.from(byTime.values());
-  }, [records]);
+  }, [records, range, displayMode]);
+
+  const amberLine = formatDisplayPercent(settings.warnAmberThreshold, displayMode);
+  const redLine = formatDisplayPercent(settings.warnRedThreshold, displayMode);
+  const axisStroke = colorMode === "dark" ? "#94a3b8" : "#64748b";
 
   return (
     <div className="space-y-5">
-      <div className="soft-card flex flex-col justify-between gap-4 rounded-3xl p-5 sm:flex-row sm:items-center">
+      <div className="soft-card flex flex-col justify-between gap-4 rounded-3xl p-5 lg:flex-row lg:items-center">
         <div>
-          <h2 className="text-lg font-bold text-slate-900">{STRINGS.history.title}</h2>
-          <p className="text-xs text-slate-500">{STRINGS.history.subtitle}</p>
+          <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+            {STRINGS.history.title} ({displayMode === "remaining" ? "% Còn lại" : "% Đã dùng"})
+          </h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {STRINGS.history.subtitle}
+          </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
-          <label className="text-xs font-medium text-slate-500">
-            {STRINGS.history.selectAccount}:
-          </label>
-          <select
-            value={activeId ?? ""}
-            onChange={(e) => onSelectAccount(e.target.value)}
-            className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium text-slate-800 focus:border-indigo-400 focus:outline-none"
-          >
-            {statuses.length === 0 && <option value="">Chưa có tài khoản</option>}
-            {statuses.map((s) => (
-              <option key={s.account.id} value={s.account.id}>
-                {s.account.label} ({s.account.provider})
-              </option>
-            ))}
-          </select>
+        <div className="flex flex-wrap items-center gap-3">
+          {/* Range Filter Pills */}
+          <div className="flex items-center rounded-xl bg-slate-100/90 p-1 dark:bg-slate-800/80">
+            {RANGE_OPTIONS.map((opt) => {
+              const active = range === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setRange(opt.id)}
+                  className={`relative rounded-lg px-3 py-1 text-xs font-semibold transition-colors ${
+                    active
+                      ? "text-indigo-600 dark:text-white"
+                      : "text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-100"
+                  }`}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="historyRangePill"
+                      transition={{ type: "spring", stiffness: 420, damping: 32 }}
+                      className="absolute inset-0 rounded-lg bg-white shadow-xs dark:bg-slate-700"
+                    />
+                  )}
+                  <span className="relative z-10">{opt.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
+              {STRINGS.history.selectAccount}:
+            </label>
+            <select
+              value={activeId ?? ""}
+              onChange={(e) => onSelectAccount(e.target.value)}
+              className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-sm font-medium text-slate-800 focus:border-indigo-400 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+            >
+              {statuses.length === 0 && <option value="">Chưa có tài khoản</option>}
+              {statuses.map((s) => (
+                <option key={s.account.id} value={s.account.id}>
+                  {s.account.label} ({s.account.provider})
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
       </div>
 
       <div className="soft-card rounded-3xl p-5">
         {loading ? (
-          <div className="flex h-80 items-center justify-center text-sm text-slate-500">
+          <div className="flex h-80 items-center justify-center text-sm text-slate-500 dark:text-slate-400">
             Đang tải dữ liệu lịch sử...
           </div>
         ) : chartData.length === 0 ? (
-          <div className="flex h-80 items-center justify-center text-sm text-slate-500">
+          <div className="flex h-80 items-center justify-center text-sm text-slate-500 dark:text-slate-400">
             {STRINGS.history.noData}
           </div>
         ) : (
@@ -119,42 +194,54 @@ export function HistoryPage({
               <AreaChart data={chartData} margin={{ top: 12, right: 16, left: 0, bottom: 8 }}>
                 <defs>
                   <linearGradient id="grad5h" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#38BDF8" stopOpacity={0.35} />
+                    <stop offset="5%" stopColor="#38BDF8" stopOpacity={0.38} />
                     <stop offset="95%" stopColor="#38BDF8" stopOpacity={0.02} />
                   </linearGradient>
                   <linearGradient id="gradWeekly" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#8B5CF6" stopOpacity={0.35} />
+                    <stop offset="5%" stopColor="#8B5CF6" stopOpacity={0.38} />
                     <stop offset="95%" stopColor="#8B5CF6" stopOpacity={0.02} />
                   </linearGradient>
                 </defs>
                 <CartesianGrid strokeDasharray="3 3" stroke="rgba(148, 163, 184, 0.22)" />
                 <XAxis
                   dataKey="timeLabel"
-                  stroke="#64748b"
+                  stroke={axisStroke}
                   fontSize={12}
                   tickMargin={8}
                 />
                 <YAxis
                   domain={[0, 100]}
-                  stroke="#64748b"
+                  stroke={axisStroke}
                   fontSize={12}
                   unit="%"
                 />
+                <ReferenceLine
+                  y={amberLine}
+                  stroke="#F59E0B"
+                  strokeDasharray="4 4"
+                  strokeOpacity={0.7}
+                />
+                <ReferenceLine
+                  y={redLine}
+                  stroke="#EF4444"
+                  strokeDasharray="4 4"
+                  strokeOpacity={0.75}
+                />
                 <Tooltip
                   contentStyle={{
-                    backgroundColor: "rgba(255, 255, 255, 0.96)",
-                    borderColor: "rgba(199, 210, 254, 0.9)",
+                    backgroundColor: "rgba(15, 23, 42, 0.94)",
+                    borderColor: "rgba(129, 140, 248, 0.45)",
                     borderRadius: "14px",
                     fontSize: "12px",
-                    color: "#0f172a",
-                    boxShadow: "0 10px 25px -10px rgba(99, 102, 241, 0.25)",
+                    color: "#f8fafc",
+                    boxShadow: "0 10px 25px -10px rgba(15, 23, 42, 0.45)",
                   }}
                 />
                 <Legend />
                 <Area
                   type="monotone"
-                  dataKey="used5h"
-                  name="Cửa sổ 5h (%)"
+                  dataKey="val5h"
+                  name={displayMode === "remaining" ? "Cửa sổ 5h còn lại (%)" : "Cửa sổ 5h đã dùng (%)"}
                   stroke="#0EA5E9"
                   strokeWidth={2.5}
                   fill="url(#grad5h)"
@@ -162,8 +249,8 @@ export function HistoryPage({
                 />
                 <Area
                   type="monotone"
-                  dataKey="usedWeekly"
-                  name="Cửa sổ Tuần (%)"
+                  dataKey="valWeekly"
+                  name={displayMode === "remaining" ? "Cửa sổ Tuần còn lại (%)" : "Cửa sổ Tuần đã dùng (%)"}
                   stroke="#8B5CF6"
                   strokeWidth={2.5}
                   fill="url(#gradWeekly)"

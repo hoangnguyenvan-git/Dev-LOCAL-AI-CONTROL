@@ -1,5 +1,6 @@
 use crate::codex_parser::read_jsonl_incremental;
 use crate::db::{Account, AccountStatus, AppSettings, DbState, SnapshotRecord};
+use crate::sync;
 use chrono::Utc;
 use notify::{Config, Event, RecommendedWatcher, RecursiveMode, Watcher};
 use std::collections::HashSet;
@@ -195,14 +196,22 @@ fn sync_watched_dirs(
     watcher: &mut RecommendedWatcher,
     currently_watched: &mut HashSet<PathBuf>,
     accounts: &[Account],
+    sync_folder: Option<&str>,
 ) {
-    let desired: HashSet<PathBuf> = accounts
+    let mut desired: HashSet<PathBuf> = accounts
         .iter()
         .filter(|a| a.provider == "codex" && a.source == "codex_home")
         .filter_map(|a| a.path.as_deref())
         .map(|p| Path::new(p).join("sessions"))
         .filter(|p| p.exists() && p.is_dir())
         .collect();
+
+    if let Some(dir) = sync_folder.map(str::trim).filter(|s| !s.is_empty()) {
+        let p = PathBuf::from(dir);
+        if p.exists() && p.is_dir() {
+            desired.insert(p);
+        }
+    }
 
     for removed in currently_watched.difference(&desired).cloned().collect::<Vec<_>>() {
         let _ = watcher.unwatch(&removed);
@@ -233,41 +242,102 @@ pub fn spawn_background_watcher(app: AppHandle) {
 
         {
             let db = app.state::<DbState>();
+            let settings = db.get_settings().unwrap_or_default();
             if let Ok(accounts) = db.list_accounts() {
-                sync_watched_dirs(&mut watcher, &mut watched_dirs, &accounts);
+                sync_watched_dirs(
+                    &mut watcher,
+                    &mut watched_dirs,
+                    &accounts,
+                    settings.sync_folder_path.as_deref(),
+                );
             }
             let _ = scan_all_accounts(&db);
+            if let Some(dir) = settings.sync_folder_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                let _ = sync::sync_with_folder(&db, Path::new(dir));
+            }
             evaluate_alerts_and_tray(&app, &db);
         }
 
+        let my_node_prefix = db_id_prefix(&app);
+
         loop {
-            let poll_secs = {
+            let settings = {
                 let db = app.state::<DbState>();
-                db.get_settings()
-                    .map(|s| s.poll_interval_secs.clamp(5, 300))
-                    .unwrap_or(30)
+                db.get_settings().unwrap_or_default()
+            };
+            let poll_secs = settings.poll_interval_secs.clamp(5, 300);
+
+            let is_relevant_event = |ev: &Event| -> bool {
+                ev.paths.iter().any(|p| {
+                    let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                    if let Some(ref own_prefix) = my_node_prefix {
+                        if name.starts_with(own_prefix) {
+                            return false;
+                        }
+                    }
+                    !name.ends_with(".tmp")
+                })
             };
 
             let got_fs_event = match rx.recv_timeout(Duration::from_secs(poll_secs)) {
-                Ok(Ok(_event)) => {
+                Ok(Ok(ev)) => {
+                    let mut relevant = is_relevant_event(&ev);
                     // Drain burst of file events briefly before scanning once.
-                    while rx.recv_timeout(Duration::from_millis(250)).is_ok() {}
-                    true
+                    while let Ok(next_res) = rx.recv_timeout(Duration::from_millis(250)) {
+                        if let Ok(next_ev) = next_res {
+                            if is_relevant_event(&next_ev) {
+                                relevant = true;
+                            }
+                        }
+                    }
+                    relevant
                 }
                 _ => false,
             };
 
             let db = app.state::<DbState>();
+            let latest_settings = db.get_settings().unwrap_or(settings);
             if let Ok(accounts) = db.list_accounts() {
-                sync_watched_dirs(&mut watcher, &mut watched_dirs, &accounts);
+                sync_watched_dirs(
+                    &mut watcher,
+                    &mut watched_dirs,
+                    &accounts,
+                    latest_settings.sync_folder_path.as_deref(),
+                );
             }
 
             let inserted = scan_all_accounts(&db).unwrap_or(0);
+            let mut imported = 0usize;
+            if let Some(dir) = latest_settings
+                .sync_folder_path
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                let sync_path = Path::new(dir);
+                if let Ok((snaps, _, _)) = sync::import_from_folder(&db, sync_path) {
+                    imported = snaps;
+                }
+                if inserted > 0 {
+                    let _ = sync::export_to_folder(&db, sync_path);
+                }
+            }
+
             evaluate_alerts_and_tray(&app, &db);
 
-            if inserted > 0 || got_fs_event {
+            if inserted > 0 || imported > 0 || got_fs_event {
                 let _ = app.emit("snapshots-updated", ());
             }
         }
     });
+}
+
+fn db_id_prefix(app: &AppHandle) -> Option<String> {
+    let db = app.state::<DbState>();
+    let id = db.get_or_create_machine_id().ok()?;
+    let safe: String = id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect();
+    Some(format!("quota_pulse_node_{safe}"))
 }

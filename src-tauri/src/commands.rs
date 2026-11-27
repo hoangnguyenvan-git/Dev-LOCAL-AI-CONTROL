@@ -1,9 +1,21 @@
 use crate::db::{Account, AccountStatus, AppSettings, DbState, SnapshotRecord};
+use crate::sync::{self, SyncResult};
 use crate::watcher::{evaluate_alerts_and_tray, scan_account_logs, scan_all_accounts};
 use serde::Deserialize;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Emitter, State};
+
+fn maybe_export_to_sync_folder(db: &DbState) {
+    if let Ok(settings) = db.get_settings() {
+        if let Some(dir) = settings.sync_folder_path.as_deref() {
+            let trimmed = dir.trim();
+            if !trimmed.is_empty() {
+                let _ = sync::export_to_folder(db, Path::new(trimmed));
+            }
+        }
+    }
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -118,6 +130,7 @@ pub fn add_manual_snapshot(
             input.plan_type.clone(),
         )?;
     }
+    maybe_export_to_sync_folder(&db);
     evaluate_alerts_and_tray(&app, &db);
     let _ = app.emit("snapshots-updated", ());
     Ok(())
@@ -134,7 +147,17 @@ pub fn set_settings(
     db: State<DbState>,
     settings: AppSettings,
 ) -> Result<(), String> {
-    db.save_settings(&settings)?;
+    let cleaned = AppSettings {
+        sync_folder_path: settings.sync_folder_path.and_then(|p| {
+            let t = p.trim().to_string();
+            if t.is_empty() { None } else { Some(t) }
+        }),
+        ..settings
+    };
+    db.save_settings(&cleaned)?;
+    if let Some(ref dir) = cleaned.sync_folder_path {
+        let _ = sync::sync_with_folder(&db, Path::new(dir));
+    }
     evaluate_alerts_and_tray(&app, &db);
     let _ = app.emit("snapshots-updated", ());
     Ok(())
@@ -152,6 +175,9 @@ pub fn rescan_account(
         .find(|a| a.id == account_id)
         .ok_or_else(|| "Account not found".to_string())?;
     let count = scan_account_logs(&db, &acc)?;
+    if count > 0 {
+        maybe_export_to_sync_folder(&db);
+    }
     evaluate_alerts_and_tray(&app, &db);
     let _ = app.emit("snapshots-updated", ());
     Ok(count)
@@ -159,7 +185,17 @@ pub fn rescan_account(
 
 #[tauri::command]
 pub fn rescan_all(app: AppHandle, db: State<DbState>) -> Result<usize, String> {
-    let count = scan_all_accounts(&db)?;
+    let mut count = scan_all_accounts(&db)?;
+    if let Ok(settings) = db.get_settings() {
+        if let Some(dir) = settings.sync_folder_path.as_deref() {
+            let trimmed = dir.trim();
+            if !trimmed.is_empty() {
+                if let Ok(res) = sync::sync_with_folder(&db, Path::new(trimmed)) {
+                    count += res.imported_snapshots;
+                }
+            }
+        }
+    }
     evaluate_alerts_and_tray(&app, &db);
     let _ = app.emit("snapshots-updated", ());
     Ok(count)
@@ -291,8 +327,43 @@ pub fn auto_discover_codex_accounts(
 ) -> Result<Vec<Account>, String> {
     let added = discover_and_register_codex_accounts(&db)?;
     if !added.is_empty() {
+        maybe_export_to_sync_folder(&db);
         evaluate_alerts_and_tray(&app, &db);
         let _ = app.emit("snapshots-updated", ());
     }
     Ok(added)
+}
+
+#[tauri::command]
+pub fn sync_now(app: AppHandle, db: State<DbState>) -> Result<SyncResult, String> {
+    let settings = db.get_settings()?;
+    let Some(dir) = settings
+        .sync_folder_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return Err("Chưa cấu hình thư mục đồng bộ trong Cài đặt.".to_string());
+    };
+    let result = sync::sync_with_folder(&db, Path::new(dir))?;
+    evaluate_alerts_and_tray(&app, &db);
+    let _ = app.emit("snapshots-updated", ());
+    Ok(result)
+}
+
+#[tauri::command]
+pub fn export_sync_file(db: State<DbState>, file_path: String) -> Result<usize, String> {
+    sync::export_to_file(&db, Path::new(&file_path))
+}
+
+#[tauri::command]
+pub fn import_sync_file(
+    app: AppHandle,
+    db: State<DbState>,
+    file_path: String,
+) -> Result<SyncResult, String> {
+    let result = sync::import_from_file(&db, Path::new(&file_path))?;
+    evaluate_alerts_and_tray(&app, &db);
+    let _ = app.emit("snapshots-updated", ());
+    Ok(result)
 }

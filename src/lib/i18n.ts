@@ -24,8 +24,8 @@ export const STRINGS = {
     weekly: "Cửa sổ Tuần",
   },
   badges: {
-    codexHome: "codex_home",
-    manualSource: "data source: manual",
+    codexHome: "Tự động đọc log",
+    manualSource: "Nhập thủ công",
     estimatedReset: "Ước tính đã reset (0%)",
     staleHint: "Số liệu log chỉ cập nhật khi bạn dùng tài khoản này.",
   },

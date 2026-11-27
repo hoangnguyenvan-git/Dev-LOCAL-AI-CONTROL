@@ -10,6 +10,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   notifyOnReset: true,
   accentTheme: "cyan",
   pollIntervalSecs: 30,
+  syncFolderPath: null,
 };
 
 export function useQuotaMonitor() {
