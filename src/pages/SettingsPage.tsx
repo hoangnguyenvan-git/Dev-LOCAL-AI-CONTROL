@@ -177,7 +177,7 @@ export function SettingsPage({
                 type="button"
                 whileTap={{ scale: 0.96 }}
                 onClick={onAutoDiscover}
-                className="flex items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-500/35 dark:bg-indigo-500/15 dark:text-indigo-200"
+                className="flex items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-500/35 dark:bg-indigo-500/15 dark:text-indigo-200 dark:hover:bg-indigo-500/25 dark:hover:text-indigo-100"
               >
                 <ScanSearch className="h-3.5 w-3.5" />
                 {STRINGS.actions.autoDiscover}
@@ -227,7 +227,7 @@ export function SettingsPage({
                     type="button"
                     aria-label={`Chỉnh sửa ${account.label}`}
                     onClick={() => onEditAccount(account)}
-                    className="rounded-xl border border-slate-200 bg-white p-2 text-slate-500 transition hover:border-indigo-300 hover:text-indigo-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                    className="rounded-xl border border-slate-200 bg-white p-2 text-slate-500 transition hover:border-indigo-300 hover:text-indigo-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-indigo-400 dark:hover:bg-slate-700 dark:hover:text-indigo-300"
                   >
                     <Edit3 className="h-4 w-4" />
                   </button>
@@ -285,7 +285,7 @@ export function SettingsPage({
                   type="button"
                   whileTap={{ scale: 0.96 }}
                   onClick={handlePickSyncFolder}
-                  className="flex items-center gap-1.5 rounded-full border border-sky-200 bg-sky-50 px-3.5 py-1.5 text-xs font-semibold text-sky-700 hover:bg-sky-100 dark:border-sky-500/35 dark:bg-sky-500/15 dark:text-sky-200"
+                  className="flex items-center gap-1.5 rounded-full border border-sky-200 bg-sky-50 px-3.5 py-1.5 text-xs font-semibold text-sky-700 hover:bg-sky-100 dark:border-sky-500/35 dark:bg-sky-500/15 dark:text-sky-200 dark:hover:bg-sky-500/25 dark:hover:text-sky-100"
                 >
                   <FolderSync className="h-3.5 w-3.5" />
                   {draft.syncFolderPath ? "Đổi thư mục" : "Chọn thư mục sync"}
@@ -306,7 +306,7 @@ export function SettingsPage({
                     <button
                       type="button"
                       onClick={handleClearSyncFolder}
-                      className="flex items-center gap-1 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 hover:border-rose-300 hover:text-rose-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                      className="flex items-center gap-1 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 hover:border-rose-300 hover:text-rose-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-rose-400/60 dark:hover:bg-rose-500/15 dark:hover:text-rose-300"
                     >
                       <Unlink className="h-3.5 w-3.5" />
                       Bỏ liên kết
@@ -324,7 +324,7 @@ export function SettingsPage({
                 <button
                   type="button"
                   onClick={handleExportFile}
-                  className="flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-indigo-300 hover:text-indigo-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  className="flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-indigo-300 hover:text-indigo-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-indigo-400 dark:hover:bg-slate-700 dark:hover:text-indigo-300"
                 >
                   <Upload className="h-3.5 w-3.5" />
                   Xuất .json
@@ -332,7 +332,7 @@ export function SettingsPage({
                 <button
                   type="button"
                   onClick={handleImportFile}
-                  className="flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-indigo-300 hover:text-indigo-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  className="flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-indigo-300 hover:text-indigo-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-indigo-400 dark:hover:bg-slate-700 dark:hover:text-indigo-300"
                 >
                   <Download className="h-3.5 w-3.5" />
                   Nhập .json
@@ -341,7 +341,7 @@ export function SettingsPage({
             </div>
 
             <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-              Mỗi máy chỉ ghi file riêng <code className="font-semibold">quota_pulse_node_*.json</code> (~vài KB, chỉ chứa % và giờ reset 10 ngày gần nhất — 0% auth/code), tránh hoàn toàn xung đột ghi đè.
+              Mỗi máy chỉ ghi file riêng <code className="font-semibold text-slate-700 dark:text-slate-200">quota_pulse_node_*.json</code> (~vài KB, chỉ chứa % và giờ reset 10 ngày gần nhất — 0% auth/code), tránh hoàn toàn xung đột ghi đè.
             </p>
           </div>
         </section>
@@ -370,7 +370,7 @@ export function SettingsPage({
                 onChange={(e) =>
                   setDraft({ ...draft, warnAmberThreshold: Number(e.target.value) })
                 }
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-mono-tabular text-sm text-slate-900 focus:border-indigo-400 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-100"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-mono-tabular text-sm text-slate-900 focus:border-indigo-400 focus:bg-white focus:ring-2 focus:ring-indigo-500/20 focus:outline-none dark:border-slate-700 dark:bg-slate-800/90 dark:text-slate-100 dark:focus:border-indigo-400 dark:focus:bg-slate-900"
               />
             </div>
 
@@ -386,7 +386,7 @@ export function SettingsPage({
                 onChange={(e) =>
                   setDraft({ ...draft, warnRedThreshold: Number(e.target.value) })
                 }
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-mono-tabular text-sm text-slate-900 focus:border-indigo-400 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-100"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-mono-tabular text-sm text-slate-900 focus:border-indigo-400 focus:bg-white focus:ring-2 focus:ring-indigo-500/20 focus:outline-none dark:border-slate-700 dark:bg-slate-800/90 dark:text-slate-100 dark:focus:border-indigo-400 dark:focus:bg-slate-900"
               />
             </div>
           </div>
@@ -428,7 +428,7 @@ export function SettingsPage({
                 onChange={(e) =>
                   setDraft({ ...draft, notifyThreshold1: Number(e.target.value) })
                 }
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-mono-tabular text-sm text-slate-900 focus:border-indigo-400 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-100"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-mono-tabular text-sm text-slate-900 focus:border-indigo-400 focus:bg-white focus:ring-2 focus:ring-indigo-500/20 focus:outline-none dark:border-slate-700 dark:bg-slate-800/90 dark:text-slate-100 dark:focus:border-indigo-400 dark:focus:bg-slate-900"
               />
             </div>
 
@@ -444,7 +444,7 @@ export function SettingsPage({
                 onChange={(e) =>
                   setDraft({ ...draft, notifyThreshold2: Number(e.target.value) })
                 }
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-mono-tabular text-sm text-slate-900 focus:border-indigo-400 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-100"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-mono-tabular text-sm text-slate-900 focus:border-indigo-400 focus:bg-white focus:ring-2 focus:ring-indigo-500/20 focus:outline-none dark:border-slate-700 dark:bg-slate-800/90 dark:text-slate-100 dark:focus:border-indigo-400 dark:focus:bg-slate-900"
               />
             </div>
           </div>
@@ -462,7 +462,7 @@ export function SettingsPage({
                 onChange={(e) =>
                   setDraft({ ...draft, pollIntervalSecs: Number(e.target.value) })
                 }
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-mono-tabular text-sm text-slate-900 focus:border-indigo-400 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-100"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-mono-tabular text-sm text-slate-900 focus:border-indigo-400 focus:bg-white focus:ring-2 focus:ring-indigo-500/20 focus:outline-none dark:border-slate-700 dark:bg-slate-800/90 dark:text-slate-100 dark:focus:border-indigo-400 dark:focus:bg-slate-900"
               />
             </div>
 
@@ -475,11 +475,17 @@ export function SettingsPage({
                 onChange={(e) =>
                   setDraft({ ...draft, accentTheme: e.target.value as AccentTheme })
                 }
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 focus:border-indigo-400 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-100"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 focus:border-indigo-400 focus:bg-white focus:ring-2 focus:ring-indigo-500/20 focus:outline-none dark:border-slate-700 dark:bg-slate-800/90 dark:text-slate-100 dark:focus:border-indigo-400 dark:focus:bg-slate-900"
               >
-                <option value="cyan">Periwinkle Sky</option>
-                <option value="violet">Pastel Violet</option>
-                <option value="emerald">Mint Fresh</option>
+                <option value="cyan" className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100">
+                  Periwinkle Sky
+                </option>
+                <option value="violet" className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100">
+                  Pastel Violet
+                </option>
+                <option value="emerald" className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100">
+                  Mint Fresh
+                </option>
               </select>
             </div>
           </div>
@@ -545,7 +551,7 @@ export function SettingsPage({
               type="button"
               onClick={() => void updater.checkForUpdates(false)}
               disabled={updater.status === "checking" || updater.status === "downloading"}
-              className="flex items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50 px-4 py-2 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100 disabled:opacity-50 dark:border-indigo-500/35 dark:bg-indigo-500/15 dark:text-indigo-200"
+              className="flex items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50 px-4 py-2 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100 disabled:opacity-50 dark:border-indigo-500/35 dark:bg-indigo-500/15 dark:text-indigo-200 dark:hover:bg-indigo-500/25 dark:hover:text-indigo-100"
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 ${updater.status === "checking" ? "animate-spin" : ""}`}

@@ -246,10 +246,15 @@ pub fn rescan_account(
 
 #[tauri::command]
 pub fn rescan_all(app: AppHandle, db: State<DbState>) -> Result<usize, String> {
+    let repaired = db.repair_mixed_accounts().unwrap_or_default();
+    notify_new_accounts(&app, &repaired);
     let discovered = discover_and_register_codex_accounts(&db).unwrap_or_default();
     notify_new_accounts(&app, &discovered);
     let outcome = scan_all_accounts(&db)?;
     notify_new_accounts(&app, &outcome.new_accounts);
+    if !repaired.is_empty() {
+        maybe_export_to_sync_folder(&db);
+    }
     let mut count = outcome.inserted;
     if let Ok(settings) = db.get_settings() {
         if let Some(dir) = settings.sync_folder_path.as_deref() {
@@ -396,10 +401,14 @@ pub fn auto_discover_codex_accounts(
     app: AppHandle,
     db: State<DbState>,
 ) -> Result<Vec<Account>, String> {
-    // Explicit manual trigger clears ignored paths so previously removed folders can be re-added on request
+    // Explicit manual trigger clears ignored paths & anchors so previously removed folders/accounts can be re-added on request
     db.set_json_setting::<Vec<String>>("ignored_codex_paths", &Vec::new())?;
-    let added = discover_and_register_codex_accounts(&db)?;
-    if !added.is_empty() {
+    db.set_json_setting::<Vec<IgnoredAnchor>>("ignored_codex_anchors", &Vec::new())?;
+    let mut added = db.repair_mixed_accounts().unwrap_or_default();
+    added.extend(discover_and_register_codex_accounts(&db)?);
+    let scan_outcome = scan_all_accounts(&db)?;
+    added.extend(scan_outcome.new_accounts);
+    if !added.is_empty() || scan_outcome.inserted > 0 {
         notify_new_accounts(&app, &added);
         maybe_export_to_sync_folder(&db);
         evaluate_alerts_and_tray(&app, &db);

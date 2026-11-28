@@ -184,7 +184,7 @@ export function AccountModal({
                   value={label}
                   onChange={(e) => setLabel(e.target.value)}
                   placeholder="Ví dụ: Codex Chính / Codex Acc 2 / Antigravity"
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 placeholder-slate-400 focus:border-indigo-400 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-100 dark:focus:bg-slate-800"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 placeholder-slate-400 focus:border-indigo-400 focus:bg-white focus:ring-2 focus:ring-indigo-500/20 focus:outline-none dark:border-slate-700 dark:bg-slate-800/90 dark:text-slate-100 dark:placeholder-slate-500 dark:focus:border-indigo-400 dark:focus:bg-slate-900"
                 />
               </div>
 
@@ -196,10 +196,14 @@ export function AccountModal({
                   <select
                     value={provider}
                     onChange={(e) => handleProviderChange(e.target.value as ProviderType)}
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-900 focus:border-indigo-400 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-100"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-900 focus:border-indigo-400 focus:bg-white focus:ring-2 focus:ring-indigo-500/20 focus:outline-none dark:border-slate-700 dark:bg-slate-800/90 dark:text-slate-100 dark:focus:border-indigo-400 dark:focus:bg-slate-900"
                   >
-                    <option value="codex">Codex</option>
-                    <option value="antigravity">Antigravity</option>
+                    <option value="codex" className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100">
+                      Codex
+                    </option>
+                    <option value="antigravity" className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100">
+                      Antigravity
+                    </option>
                   </select>
                 </div>
 
@@ -211,10 +215,14 @@ export function AccountModal({
                     value={source}
                     onChange={(e) => setSource(e.target.value as SourceType)}
                     disabled={provider === "antigravity"}
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-900 focus:border-indigo-400 focus:bg-white focus:outline-none disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-100"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-900 focus:border-indigo-400 focus:bg-white focus:ring-2 focus:ring-indigo-500/20 focus:outline-none disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800/90 dark:text-slate-100 dark:focus:border-indigo-400 dark:focus:bg-slate-900"
                   >
-                    <option value="codex_home">Thư mục CODEX_HOME (chỉ đọc)</option>
-                    <option value="manual">Nhập tay (manual)</option>
+                    <option value="codex_home" className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100">
+                      Thư mục CODEX_HOME (chỉ đọc)
+                    </option>
+                    <option value="manual" className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100">
+                      Nhập tay (manual)
+                    </option>
                   </select>
                 </div>
               </div>
@@ -231,12 +239,12 @@ export function AccountModal({
                       value={path}
                       onChange={(e) => setPath(e.target.value)}
                       placeholder="Ví dụ: C:\Users\<tên-máy>\.codex"
-                      className="select-text flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 font-mono-tabular text-xs text-slate-900 placeholder-slate-400 focus:border-indigo-400 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-100"
+                      className="select-text flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 font-mono-tabular text-xs text-slate-900 placeholder-slate-400 focus:border-indigo-400 focus:bg-white focus:ring-2 focus:ring-indigo-500/20 focus:outline-none dark:border-slate-700 dark:bg-slate-800/90 dark:text-slate-100 dark:placeholder-slate-500 dark:focus:border-indigo-400 dark:focus:bg-slate-900"
                     />
                     <button
                       type="button"
                       onClick={handlePickFolder}
-                      className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:border-indigo-300 hover:text-indigo-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                      className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:border-indigo-300 hover:text-indigo-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-indigo-400 dark:hover:bg-slate-700 dark:hover:text-indigo-300"
                     >
                       <FolderOpen className="h-4 w-4" />
                       {STRINGS.actions.pickFolder}
@@ -295,7 +303,7 @@ export function AccountModal({
                       className={`flex items-center gap-1.5 rounded-full border px-3.5 py-2 text-xs font-semibold transition disabled:opacity-50 ${
                         confirmingDelete
                           ? "border-rose-600 bg-rose-600 text-white hover:bg-rose-700"
-                          : "border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 dark:border-rose-500/35 dark:bg-rose-500/15 dark:text-rose-300"
+                          : "border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 dark:border-rose-500/35 dark:bg-rose-500/15 dark:text-rose-300 dark:hover:bg-rose-500/25 dark:hover:text-rose-200"
                       }`}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
@@ -319,7 +327,7 @@ export function AccountModal({
                   <button
                     type="button"
                     onClick={onClose}
-                    className="rounded-full border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                    className="rounded-full border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-slate-100"
                   >
                     {STRINGS.actions.cancel}
                   </button>

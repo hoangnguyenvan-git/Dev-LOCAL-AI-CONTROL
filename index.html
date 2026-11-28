@@ -6,9 +6,9 @@
     <title>Quota Pulse — AI Usage Monitor</title>
     <script>
       try {
-        if (localStorage.getItem("quota_pulse_color_mode") === "dark") {
-          document.documentElement.classList.add("dark");
-        }
+        var isDark = localStorage.getItem("quota_pulse_color_mode") === "dark";
+        document.documentElement.classList.toggle("dark", isDark);
+        document.documentElement.style.colorScheme = isDark ? "dark" : "light";
       } catch (e) {}
     </script>
   </head>

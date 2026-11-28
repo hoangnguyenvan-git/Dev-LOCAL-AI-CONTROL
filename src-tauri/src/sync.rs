@@ -1,3 +1,4 @@
+use crate::account_router::ANCHOR_TOLERANCE_SECS;
 use crate::db::{normalize_utc_iso, Account, DbState};
 use chrono::{Duration as ChronoDuration, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
@@ -13,6 +14,8 @@ pub struct SyncAccountInfo {
     pub source: String,
     pub folder_name: Option<String>,
     pub color: String,
+    #[serde(default)]
+    pub weekly_anchor: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -76,6 +79,43 @@ pub fn compute_sync_key(account: &Account) -> String {
     format!("{}:{}", account.provider, normalize_label(&account.label))
 }
 
+fn compute_folder_counts(accounts: &[Account]) -> HashMap<String, usize> {
+    let mut counts = HashMap::new();
+    for acc in accounts {
+        if acc.provider == "codex" {
+            if let Some(folder) = folder_basename(acc.path.as_deref()) {
+                *counts.entry(folder.to_lowercase()).or_insert(0) += 1;
+            }
+        }
+    }
+    counts
+}
+
+fn compute_sync_key_with_counts(
+    account: &Account,
+    folder_counts: &HashMap<String, usize>,
+) -> String {
+    if account.provider == "codex" {
+        if let Some(folder) = folder_basename(account.path.as_deref()) {
+            let low = folder.to_lowercase();
+            if folder_counts.get(&low).copied().unwrap_or(0) > 1 {
+                return format!("codex:{low}:{}", normalize_label(&account.label));
+            }
+            return format!("codex:{low}");
+        }
+    }
+    format!("{}:{}", account.provider, normalize_label(&account.label))
+}
+
+fn has_anchor_conflict(local: Option<i64>, remote: Option<i64>, now_unix: i64) -> bool {
+    match (local, remote) {
+        (Some(la), Some(ra)) if la > now_unix && ra > now_unix => {
+            (la - ra).abs() > ANCHOR_TOLERANCE_SECS
+        }
+        _ => false,
+    }
+}
+
 fn current_machine_name() -> String {
     std::env::var("COMPUTERNAME")
         .ok()
@@ -91,11 +131,12 @@ fn current_machine_name() -> String {
 pub fn build_bundle(db: &DbState, include_synced: bool) -> Result<SyncBundle, String> {
     let machine_id = db.get_or_create_machine_id()?;
     let accounts = db.list_accounts()?;
+    let folder_counts = compute_folder_counts(&accounts);
     let mut id_to_key = HashMap::with_capacity(accounts.len());
     let mut sync_accounts = Vec::with_capacity(accounts.len());
 
     for acc in &accounts {
-        let key = compute_sync_key(acc);
+        let key = compute_sync_key_with_counts(acc, &folder_counts);
         id_to_key.insert(acc.id.clone(), key.clone());
         sync_accounts.push(SyncAccountInfo {
             sync_key: key,
@@ -104,6 +145,7 @@ pub fn build_bundle(db: &DbState, include_synced: bool) -> Result<SyncBundle, St
             source: acc.source.clone(),
             folder_name: folder_basename(acc.path.as_deref()),
             color: acc.color.clone(),
+            weekly_anchor: acc.weekly_anchor,
         });
     }
 
@@ -175,31 +217,62 @@ pub fn import_bundle(
     }
 
     let settings = db.get_settings().unwrap_or_default();
-    let existing = db.list_accounts()?;
-    let mut by_sync_key: HashMap<String, String> = HashMap::new();
-    let mut by_provider_label: HashMap<(String, String), String> = HashMap::new();
+    let mut local_accounts = db.list_accounts()?;
+    let folder_counts = compute_folder_counts(&local_accounts);
+    let now_unix = Utc::now().timestamp();
+    let mut remote_to_local_id: HashMap<String, String> = HashMap::new();
+    let mut by_sync_key: HashMap<String, usize> = HashMap::new();
+    let mut by_provider_label: HashMap<(String, String), usize> = HashMap::new();
 
-    for acc in &existing {
-        by_sync_key.insert(compute_sync_key(acc), acc.id.clone());
-        by_provider_label.insert(
-            (acc.provider.clone(), normalize_label(&acc.label)),
-            acc.id.clone(),
-        );
+    for (idx, acc) in local_accounts.iter().enumerate() {
+        by_sync_key.insert(compute_sync_key_with_counts(acc, &folder_counts), idx);
+        by_provider_label.insert((acc.provider.clone(), normalize_label(&acc.label)), idx);
     }
 
     let mut imported_accounts = 0usize;
     for remote_acc in &bundle.accounts {
-        if by_sync_key.contains_key(&remote_acc.sync_key) {
+        if remote_to_local_id.contains_key(&remote_acc.sync_key) {
             continue;
         }
+
+        // 1. Prefer matching unexpired codex weekly_anchor across machines (even if labels/folders differ)
+        if remote_acc.provider == "codex" {
+            if let Some(ra) = remote_acc.weekly_anchor.filter(|&a| a > now_unix) {
+                if let Some(matched) = local_accounts.iter().find(|acc| {
+                    acc.provider == "codex"
+                        && acc
+                            .weekly_anchor
+                            .map(|la| (la - ra).abs() <= ANCHOR_TOLERANCE_SECS)
+                            .unwrap_or(false)
+                }) {
+                    remote_to_local_id.insert(remote_acc.sync_key.clone(), matched.id.clone());
+                    continue;
+                }
+            }
+        }
+
+        // 2. Match by sync_key if there is no conflicting unexpired weekly_anchor
+        if let Some(&idx) = by_sync_key.get(&remote_acc.sync_key) {
+            let local_acc = &local_accounts[idx];
+            if !has_anchor_conflict(local_acc.weekly_anchor, remote_acc.weekly_anchor, now_unix) {
+                remote_to_local_id.insert(remote_acc.sync_key.clone(), local_acc.id.clone());
+                continue;
+            }
+        }
+
+        // 3. Match by (provider, normalized label) if there is no conflicting unexpired weekly_anchor
         let label_key = (
             remote_acc.provider.clone(),
             normalize_label(&remote_acc.label),
         );
-        if let Some(existing_id) = by_provider_label.get(&label_key).cloned() {
-            by_sync_key.insert(remote_acc.sync_key.clone(), existing_id);
-            continue;
+        if let Some(&idx) = by_provider_label.get(&label_key) {
+            let local_acc = &local_accounts[idx];
+            if !has_anchor_conflict(local_acc.weekly_anchor, remote_acc.weekly_anchor, now_unix) {
+                remote_to_local_id.insert(remote_acc.sync_key.clone(), local_acc.id.clone());
+                continue;
+            }
         }
+
         let provider = if remote_acc.provider == "antigravity" {
             "antigravity".to_string()
         } else {
@@ -210,19 +283,25 @@ pub fn import_bundle(
         } else {
             "codex_home".to_string()
         };
-        let created = db.add_account(
+        let mut created = db.add_account(
             remote_acc.label.clone(),
             provider,
             source,
             None,
             remote_acc.color.clone(),
         )?;
-        by_sync_key.insert(remote_acc.sync_key.clone(), created.id.clone());
-        by_provider_label.insert(label_key, created.id);
+        if remote_acc.weekly_anchor.is_some() {
+            let _ = db.set_account_identity(&created.id, remote_acc.weekly_anchor, None, None);
+            created.weekly_anchor = remote_acc.weekly_anchor;
+        }
+        let new_idx = local_accounts.len();
+        remote_to_local_id.insert(remote_acc.sync_key.clone(), created.id.clone());
+        by_sync_key.insert(remote_acc.sync_key.clone(), new_idx);
+        by_provider_label.insert(label_key, new_idx);
+        local_accounts.push(created);
         imported_accounts += 1;
     }
 
-    let now_unix = Utc::now().timestamp();
     let source_tag = format!("sync:{}", bundle.machine_name);
     let mut imported_snapshots = 0usize;
 
@@ -230,7 +309,7 @@ pub fn import_bundle(
         if item.window != "5h" && item.window != "weekly" {
             continue;
         }
-        let Some(account_id) = by_sync_key.get(&item.sync_key) else {
+        let Some(account_id) = remote_to_local_id.get(&item.sync_key) else {
             continue;
         };
         let inserted = db.insert_synced_snapshot(
@@ -483,6 +562,112 @@ mod tests {
         // Repeated import must be completely idempotent
         let second = sync_with_folder(&db_a, &sync_dir).unwrap();
         assert_eq!(second.imported_snapshots, 0);
+
+        let _ = std::fs::remove_dir_all(dir_a);
+        let _ = std::fs::remove_dir_all(dir_b);
+        let _ = std::fs::remove_dir_all(sync_dir);
+    }
+
+    #[test]
+    fn syncs_multiple_codex_accounts_sharing_same_codex_folder_without_collision() {
+        let dir_a = temp_dir("multi_a");
+        let dir_b = temp_dir("multi_b");
+        let sync_dir = temp_dir("multi_sync");
+
+        let db_a = DbState::open(&dir_a.join("a.db")).unwrap();
+        let db_b = DbState::open(&dir_b.join("b.db")).unwrap();
+
+        let now = Utc::now().timestamp();
+        let anchor_1 = now + 250_000;
+        let anchor_2 = now + 450_000;
+        let now_iso = Utc::now().to_rfc3339();
+
+        let acc_a1 = db_a
+            .add_account(
+                "nvhoang011199@gmail.com".to_string(),
+                "codex".to_string(),
+                "codex_home".to_string(),
+                Some(r"C:\Users\PC1\.codex".to_string()),
+                "#6366F1".to_string(),
+            )
+            .unwrap();
+        db_a.set_account_identity(&acc_a1.id, Some(anchor_1), Some("plus".to_string()), None)
+            .unwrap();
+
+        let acc_a2 = db_a
+            .add_account(
+                "Patrick Wright".to_string(),
+                "codex".to_string(),
+                "codex_home".to_string(),
+                Some(r"C:\Users\PC1\.codex".to_string()),
+                "#0EA5E9".to_string(),
+            )
+            .unwrap();
+        db_a.set_account_identity(&acc_a2.id, Some(anchor_2), Some("plus".to_string()), None)
+            .unwrap();
+
+        db_a.insert_parsed_snapshots(
+            &acc_a1.id,
+            "r1.jsonl",
+            &[ParsedRateLimits {
+                captured_at: now_iso.clone(),
+                plan_type: Some("plus".to_string()),
+                windows: vec![ParsedRateWindow {
+                    window: "weekly".to_string(),
+                    used_percent: 14.0,
+                    window_minutes: Some(10080),
+                    resets_at: anchor_1,
+                }],
+            }],
+        )
+        .unwrap();
+        db_a.insert_parsed_snapshots(
+            &acc_a2.id,
+            "r2.jsonl",
+            &[ParsedRateLimits {
+                captured_at: now_iso,
+                plan_type: Some("plus".to_string()),
+                windows: vec![ParsedRateWindow {
+                    window: "weekly".to_string(),
+                    used_percent: 2.0,
+                    window_minutes: Some(10080),
+                    resets_at: anchor_2,
+                }],
+            }],
+        )
+        .unwrap();
+
+        // PC B already has acc1 under a different label and folder path, matching by weekly_anchor
+        let acc_b1 = db_b
+            .add_account(
+                "Tai khoan 1 o nha".to_string(),
+                "codex".to_string(),
+                "codex_home".to_string(),
+                Some(r"D:\Home\.codex".to_string()),
+                "#6366F1".to_string(),
+            )
+            .unwrap();
+        db_b.set_account_identity(&acc_b1.id, Some(anchor_1), Some("plus".to_string()), None)
+            .unwrap();
+
+        export_to_folder(&db_a, &sync_dir).unwrap();
+        let res = sync_with_folder(&db_b, &sync_dir).unwrap();
+        assert_eq!(res.imported_accounts, 1);
+        assert_eq!(res.imported_snapshots, 2);
+
+        let statuses_b = db_b.get_latest_statuses().unwrap();
+        assert_eq!(statuses_b.len(), 2);
+        let st1 = statuses_b
+            .iter()
+            .find(|s| s.account.id == acc_b1.id)
+            .unwrap();
+        assert_eq!(st1.window_weekly.as_ref().unwrap().used_percent, 14.0);
+        let st2 = statuses_b
+            .iter()
+            .find(|s| s.account.id != acc_b1.id)
+            .unwrap();
+        assert_eq!(st2.account.label, "Patrick Wright");
+        assert_eq!(st2.window_weekly.as_ref().unwrap().used_percent, 2.0);
 
         let _ = std::fs::remove_dir_all(dir_a);
         let _ = std::fs::remove_dir_all(dir_b);

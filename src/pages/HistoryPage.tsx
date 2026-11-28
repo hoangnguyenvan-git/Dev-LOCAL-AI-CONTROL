@@ -166,11 +166,19 @@ export function HistoryPage({
             <select
               value={activeId ?? ""}
               onChange={(e) => onSelectAccount(e.target.value)}
-              className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-sm font-medium text-slate-800 focus:border-indigo-400 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+              className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-sm font-medium text-slate-800 focus:border-indigo-400 focus:bg-white focus:ring-2 focus:ring-indigo-500/20 focus:outline-none dark:border-slate-700 dark:bg-slate-800/90 dark:text-slate-100 dark:focus:border-indigo-400 dark:focus:bg-slate-900"
             >
-              {statuses.length === 0 && <option value="">Chưa có tài khoản</option>}
+              {statuses.length === 0 && (
+                <option value="" className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100">
+                  Chưa có tài khoản
+                </option>
+              )}
               {statuses.map((s) => (
-                <option key={s.account.id} value={s.account.id}>
+                <option
+                  key={s.account.id}
+                  value={s.account.id}
+                  className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100"
+                >
                   {s.account.label} ({s.account.provider})
                 </option>
               ))}
@@ -236,8 +244,14 @@ export function HistoryPage({
                     color: "#f8fafc",
                     boxShadow: "0 10px 25px -10px rgba(15, 23, 42, 0.45)",
                   }}
+                  labelStyle={{ color: "#e2e8f0", fontWeight: 600 }}
                 />
-                <Legend />
+                <Legend
+                  wrapperStyle={{
+                    color: colorMode === "dark" ? "#cbd5e1" : "#475569",
+                    fontSize: "12px",
+                  }}
+                />
                 <Area
                   type="monotone"
                   dataKey="val5h"

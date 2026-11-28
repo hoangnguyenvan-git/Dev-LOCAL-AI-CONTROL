@@ -42,6 +42,7 @@ struct TouchedIdentity {
     anchor: Option<i64>,
     plan: Option<String>,
     last_captured_at: Option<String>,
+    last_captured_unix: i64,
 }
 
 /// Scans `<CODEX_HOME>/sessions/**/*.jsonl` read-only using stored byte offsets,
@@ -152,13 +153,24 @@ pub fn scan_codex_home(db: &DbState, base_path: &str) -> Result<ScanOutcome, Str
                                 active_id = Some(account_id.clone());
 
                                 let entry = touched.entry(account_id.clone()).or_default();
-                                if let Some(a) = new_anchor {
-                                    entry.anchor = Some(a);
+                                if captured_unix >= entry.last_captured_unix {
+                                    entry.last_captured_unix = captured_unix;
+                                    entry.last_captured_at =
+                                        Some(crate::db::normalize_utc_iso(&rec.captured_at));
+                                    if let Some(a) = new_anchor {
+                                        entry.anchor = Some(a);
+                                    }
+                                    if let Some(ref plan) = rec.plan_type {
+                                        entry.plan = Some(plan.clone());
+                                    }
+                                } else {
+                                    if entry.anchor.is_none() {
+                                        entry.anchor = new_anchor;
+                                    }
+                                    if entry.plan.is_none() {
+                                        entry.plan = rec.plan_type.clone();
+                                    }
                                 }
-                                if let Some(ref plan) = rec.plan_type {
-                                    entry.plan = Some(plan.clone());
-                                }
-                                entry.last_captured_at = Some(rec.captured_at.clone());
 
                                 account_id
                             }
@@ -190,11 +202,15 @@ pub fn scan_codex_home(db: &DbState, base_path: &str) -> Result<ScanOutcome, Str
                                 new_account_ids.push(new_acc.id.clone());
 
                                 let entry = touched.entry(new_acc.id.clone()).or_default();
-                                entry.anchor = Some(anchor);
-                                if let Some(ref plan) = rec.plan_type {
-                                    entry.plan = Some(plan.clone());
+                                if captured_unix >= entry.last_captured_unix {
+                                    entry.last_captured_unix = captured_unix;
+                                    entry.last_captured_at =
+                                        Some(crate::db::normalize_utc_iso(&rec.captured_at));
+                                    entry.anchor = Some(anchor);
+                                    if let Some(ref plan) = rec.plan_type {
+                                        entry.plan = Some(plan.clone());
+                                    }
                                 }
-                                entry.last_captured_at = Some(rec.captured_at.clone());
 
                                 new_acc.id
                             }

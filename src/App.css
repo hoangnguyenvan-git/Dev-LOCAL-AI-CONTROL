@@ -3,6 +3,7 @@
 
 @layer base {
   :root {
+    color-scheme: light;
     --font-sans: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
     --font-mono: "JetBrains Mono", "Cascadia Mono", "Fira Code", "Consolas", monospace;
     --accent-from: #2563eb;
@@ -12,6 +13,13 @@
     --accent-soft-bg: rgba(238, 242, 255, 0.9);
     --accent-soft-border: rgba(199, 210, 254, 0.9);
     --accent-text: #4338ca;
+  }
+
+  .dark {
+    color-scheme: dark;
+    --accent-soft-bg: rgba(79, 70, 229, 0.18);
+    --accent-soft-border: rgba(129, 140, 248, 0.35);
+    --accent-text: #a5b4fc;
   }
 
   [data-accent="violet"] {
@@ -63,6 +71,18 @@
   .dark body {
     background-color: #090e1a;
     color: #e2e8f0;
+  }
+
+  .dark select,
+  .dark input,
+  .dark textarea {
+    color-scheme: dark;
+  }
+
+  .dark select option,
+  .dark select optgroup {
+    background-color: #0f172a;
+    color: #f1f5f9;
   }
 
   .font-mono-tabular {
@@ -259,6 +279,12 @@
   animation: haloPulse 3.6s ease-in-out infinite;
 }
 
+.dark .animate-halo-pulse {
+  box-shadow:
+    0 12px 34px -12px rgba(99, 102, 241, 0.32),
+    0 0 0 1.5px rgba(129, 140, 248, 0.42);
+}
+
 .accent-gradient-bg {
   background-image: linear-gradient(110deg, var(--accent-from), var(--accent-via), var(--accent-to));
 }
@@ -338,6 +364,12 @@
   background: rgba(148, 163, 184, 0.55);
   border-radius: 9999px;
 }
+.dark ::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.65);
+}
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(99, 102, 241, 0.55);
+}
+.dark ::-webkit-scrollbar-thumb:hover {
+  background: rgba(129, 140, 248, 0.75);
 }

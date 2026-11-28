@@ -199,7 +199,7 @@ export function ManualEntryModal({
                   className={`rounded-full px-3 py-1 text-[11px] font-semibold transition ${
                     inputMode === "remaining"
                       ? "bg-white text-indigo-600 shadow-xs dark:bg-slate-700 dark:text-white"
-                      : "text-slate-500 dark:text-slate-400"
+                      : "text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
                   }`}
                 >
                   % Còn lại
@@ -210,7 +210,7 @@ export function ManualEntryModal({
                   className={`rounded-full px-3 py-1 text-[11px] font-semibold transition ${
                     inputMode === "used"
                       ? "bg-white text-indigo-600 shadow-xs dark:bg-slate-700 dark:text-white"
-                      : "text-slate-500 dark:text-slate-400"
+                      : "text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
                   }`}
                 >
                   % Đã dùng
@@ -230,7 +230,7 @@ export function ManualEntryModal({
                         key={h}
                         type="button"
                         onClick={() => setQuickReset5h(h)}
-                        className="rounded-lg border border-sky-200 bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-700 hover:bg-sky-100 dark:border-sky-500/30 dark:bg-sky-500/15 dark:text-sky-300"
+                        className="rounded-lg border border-sky-200 bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-700 hover:bg-sky-100 dark:border-sky-500/30 dark:bg-sky-500/15 dark:text-sky-300 dark:hover:bg-sky-500/25 dark:hover:text-sky-200"
                       >
                         +{h}h
                       </button>
@@ -250,7 +250,7 @@ export function ManualEntryModal({
                       autoFocus
                       value={pct5h}
                       onChange={(e) => setPct5h(e.target.value)}
-                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono-tabular text-sm text-slate-900 focus:border-indigo-400 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono-tabular text-sm text-slate-900 focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/20 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:focus:border-indigo-400"
                     />
                   </div>
                   <div>
@@ -261,7 +261,7 @@ export function ManualEntryModal({
                       type="datetime-local"
                       value={reset5hStr}
                       onChange={(e) => setReset5hStr(e.target.value)}
-                      className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-900 focus:border-indigo-400 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                      className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-900 focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/20 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:[color-scheme:dark] dark:focus:border-indigo-400"
                     />
                   </div>
                 </div>
@@ -278,7 +278,7 @@ export function ManualEntryModal({
                         key={d}
                         type="button"
                         onClick={() => setQuickResetWeekly(d)}
-                        className="rounded-lg border border-violet-200 bg-violet-50 px-2 py-0.5 text-[11px] font-semibold text-violet-700 hover:bg-violet-100 dark:border-violet-500/30 dark:bg-violet-500/15 dark:text-violet-300"
+                        className="rounded-lg border border-violet-200 bg-violet-50 px-2 py-0.5 text-[11px] font-semibold text-violet-700 hover:bg-violet-100 dark:border-violet-500/30 dark:bg-violet-500/15 dark:text-violet-300 dark:hover:bg-violet-500/25 dark:hover:text-violet-200"
                       >
                         +{d}d
                       </button>
@@ -297,7 +297,7 @@ export function ManualEntryModal({
                       step="0.5"
                       value={pctWeekly}
                       onChange={(e) => setPctWeekly(e.target.value)}
-                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono-tabular text-sm text-slate-900 focus:border-violet-400 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono-tabular text-sm text-slate-900 focus:border-violet-400 focus:ring-2 focus:ring-violet-500/20 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:focus:border-violet-400"
                     />
                   </div>
                   <div>
@@ -308,7 +308,7 @@ export function ManualEntryModal({
                       type="datetime-local"
                       value={resetWeeklyStr}
                       onChange={(e) => setResetWeeklyStr(e.target.value)}
-                      className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-900 focus:border-violet-400 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                      className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-900 focus:border-violet-400 focus:ring-2 focus:ring-violet-500/20 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:[color-scheme:dark] dark:focus:border-violet-400"
                     />
                   </div>
                 </div>
@@ -323,7 +323,7 @@ export function ManualEntryModal({
                   value={planType}
                   onChange={(e) => setPlanType(e.target.value)}
                   placeholder="pro / plus / ultra"
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 focus:border-indigo-400 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-100"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 placeholder-slate-400 focus:border-indigo-400 focus:bg-white focus:ring-2 focus:ring-indigo-500/20 focus:outline-none dark:border-slate-700 dark:bg-slate-800/90 dark:text-slate-100 dark:placeholder-slate-500 dark:focus:border-indigo-400 dark:focus:bg-slate-900"
                 />
               </div>
 
@@ -337,7 +337,7 @@ export function ManualEntryModal({
                 <button
                   type="button"
                   onClick={onClose}
-                  className="rounded-full border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                  className="rounded-full border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-slate-100"
                 >
                   {STRINGS.actions.cancel}
                 </button>

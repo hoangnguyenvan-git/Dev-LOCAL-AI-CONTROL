@@ -165,7 +165,7 @@ export function AccountCard({
           }}
           title={STRINGS.actions.edit}
           aria-label={`Chỉnh sửa ${account.label}`}
-          className="rounded-xl border border-slate-200 bg-slate-50 p-2 text-slate-500 transition hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-600 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-400 dark:hover:border-indigo-400 dark:hover:text-indigo-300"
+          className="rounded-xl border border-slate-200 bg-slate-50 p-2 text-slate-500 transition hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-600 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-400 dark:hover:border-indigo-400 dark:hover:bg-indigo-500/20 dark:hover:text-indigo-300"
         >
           <Edit3 className="h-4 w-4" />
         </motion.button>
@@ -240,7 +240,7 @@ export function AccountCard({
             </span>
           </div>
           {!isManual && stale.isStale && (
-            <span className="text-[11px] text-slate-400 dark:text-slate-500">
+            <span className="text-[11px] text-slate-400 dark:text-slate-400">
               Chờ phiên mới
             </span>
           )}
@@ -282,7 +282,7 @@ export function AccountCard({
             onClick={() => onManualEntry(account)}
             title="Ghi đè hoặc nhập tay snapshot"
             aria-label={`Nhập tay snapshot cho ${account.label}`}
-            className="rounded-full border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600 transition hover:border-indigo-300 hover:text-indigo-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-indigo-400"
+            className="rounded-full border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600 transition hover:border-indigo-300 hover:text-indigo-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-indigo-400 dark:hover:bg-slate-700 dark:hover:text-indigo-300"
           >
             <PenSquare className="h-3.5 w-3.5" />
           </motion.button>
@@ -292,7 +292,7 @@ export function AccountCard({
           type="button"
           whileTap={{ scale: 0.96 }}
           onClick={() => onViewHistory(account.id)}
-          className="flex items-center justify-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 transition hover:border-indigo-300 hover:text-indigo-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-indigo-400"
+          className="flex items-center justify-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 transition hover:border-indigo-300 hover:text-indigo-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-indigo-400 dark:hover:bg-slate-700 dark:hover:text-indigo-300"
         >
           <History className="h-3.5 w-3.5" />
           {STRINGS.actions.viewHistory}

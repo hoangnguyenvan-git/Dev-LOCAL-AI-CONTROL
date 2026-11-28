@@ -19,6 +19,7 @@ import {
   getStatusTier,
   type AccountStatus,
   type AppSettings,
+  type ColorMode,
   type DisplayMode,
   type EffectiveWindowState,
   type SnapshotRecord,
@@ -28,6 +29,7 @@ interface DashboardSidePanelProps {
   statuses: AccountStatus[];
   settings: AppSettings;
   displayMode: DisplayMode;
+  colorMode: ColorMode;
   focusedAccountId: string | null;
   onSelectChartAccount: (accountId: string) => void;
   nowUnix: number;
@@ -69,6 +71,7 @@ export function DashboardSidePanel({
   statuses,
   settings,
   displayMode,
+  colorMode,
   focusedAccountId,
   onSelectChartAccount,
   nowUnix,
@@ -158,6 +161,9 @@ export function DashboardSidePanel({
   }, [statuses, nowUnix]);
 
   const warnThresholdLine = formatDisplayPercent(settings.warnRedThreshold, displayMode);
+  const axisStroke = colorMode === "dark" ? "#94a3b8" : "#64748b";
+  const gridStroke =
+    colorMode === "dark" ? "rgba(148, 163, 184, 0.16)" : "rgba(148, 163, 184, 0.24)";
 
   const renderResetItem = (item: ResetRowItem) => {
     const usedPct = Math.min(100, Math.max(0, item.windowState.usedPercent));
@@ -305,9 +311,9 @@ export function DashboardSidePanel({
                     <stop offset="95%" stopColor="#8B5CF6" stopOpacity={0.02} />
                   </linearGradient>
                 </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="rgba(148, 163, 184, 0.22)" />
-                <XAxis dataKey="timeLabel" stroke="#64748b" fontSize={11} tickMargin={6} />
-                <YAxis domain={[0, 100]} stroke="#64748b" fontSize={11} unit="%" />
+                <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
+                <XAxis dataKey="timeLabel" stroke={axisStroke} fontSize={11} tickMargin={6} />
+                <YAxis domain={[0, 100]} stroke={axisStroke} fontSize={11} unit="%" />
                 <ReferenceLine
                   y={warnThresholdLine}
                   stroke="#F43F5E"
@@ -316,13 +322,14 @@ export function DashboardSidePanel({
                 />
                 <Tooltip
                   contentStyle={{
-                    backgroundColor: "rgba(15, 23, 42, 0.92)",
+                    backgroundColor: "rgba(15, 23, 42, 0.94)",
                     borderColor: "rgba(129, 140, 248, 0.45)",
                     borderRadius: "12px",
                     fontSize: "12px",
                     color: "#f8fafc",
                     boxShadow: "0 10px 25px -10px rgba(15, 23, 42, 0.45)",
                   }}
+                  labelStyle={{ color: "#e2e8f0", fontWeight: 600 }}
                 />
                 <Area
                   type="monotone"

@@ -188,7 +188,7 @@ export function BestAccountBanner({
           <motion.div
             whileHover={{ scale: 1.03 }}
             transition={{ type: "spring", stiffness: 320, damping: 22 }}
-            className="rounded-2xl bg-white/95 px-4 py-2.5 text-center shadow-sm dark:bg-slate-900/92"
+            className="rounded-2xl bg-white/95 px-4 py-2.5 text-center shadow-sm dark:border dark:border-white/10 dark:bg-slate-900/92"
           >
             <div className="text-[11px] font-semibold text-slate-500 uppercase dark:text-slate-400">
               {displayMode === "remaining" ? "Tuần còn lại" : "Tuần đã dùng"}
@@ -203,7 +203,7 @@ export function BestAccountBanner({
           <motion.div
             whileHover={{ scale: 1.03 }}
             transition={{ type: "spring", stiffness: 320, damping: 22 }}
-            className="rounded-2xl bg-white/95 px-4 py-2.5 text-center shadow-sm dark:bg-slate-900/92"
+            className="rounded-2xl bg-white/95 px-4 py-2.5 text-center shadow-sm dark:border dark:border-white/10 dark:bg-slate-900/92"
           >
             <div className="text-[11px] font-semibold text-slate-500 uppercase dark:text-slate-400">
               {displayMode === "remaining" ? "5h còn lại" : "5h đã dùng"}
@@ -219,7 +219,7 @@ export function BestAccountBanner({
             <motion.div
               whileHover={{ scale: 1.03 }}
               transition={{ type: "spring", stiffness: 320, damping: 22 }}
-              className="rounded-2xl bg-white/95 px-4 py-2.5 text-center shadow-sm dark:bg-slate-900/92"
+              className="rounded-2xl bg-white/95 px-4 py-2.5 text-center shadow-sm dark:border dark:border-white/10 dark:bg-slate-900/92"
             >
               <div className="flex items-center justify-center gap-1 text-[11px] font-semibold text-slate-500 uppercase dark:text-slate-400">
                 <Clock className="h-3 w-3" />

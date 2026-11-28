@@ -1,10 +1,16 @@
+use crate::account_router::{make_auto_label, normalize_path_key, ANCHOR_TOLERANCE_SECS};
 use crate::codex_parser::ParsedRateLimits;
 use chrono::{DateTime, SecondsFormat, Utc};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Mutex;
 use uuid::Uuid;
+
+const AUTO_PALETTE: [&str; 6] = [
+    "#6366F1", "#0EA5E9", "#10B981", "#8B5CF6", "#F59E0B", "#EC4899",
+];
 
 pub fn normalize_utc_iso(raw: &str) -> String {
     let trimmed = raw.trim();
@@ -100,7 +106,7 @@ impl DbState {
             std::fs::create_dir_all(parent)
                 .map_err(|e| format!("Failed to create app data directory: {e}"))?;
         }
-        let conn =
+        let mut conn =
             Connection::open(db_path).map_err(|e| format!("Failed to open SQLite DB: {e}"))?;
         conn.execute_batch(
             "
@@ -165,6 +171,9 @@ impl DbState {
             "auto_label",
             "INTEGER NOT NULL DEFAULT 0",
         )?;
+
+        Self::backfill_account_identities(&conn)?;
+        Self::repair_mixed_unexpired_codex_accounts(&mut conn)?;
 
         Ok(Self {
             conn: Mutex::new(conn),
@@ -754,5 +763,519 @@ impl DbState {
             )
             .map_err(|e| e.to_string())?;
         Ok(inserted > 0)
+    }
+
+    fn backfill_account_identities(conn: &Connection) -> Result<(), String> {
+        let mut stmt = conn
+            .prepare(
+                "SELECT id FROM accounts
+                 WHERE provider = 'codex' AND source = 'codex_home' AND weekly_anchor IS NULL",
+            )
+            .map_err(|e| e.to_string())?;
+        let ids: Vec<String> = stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+
+        for id in ids {
+            let latest: Option<(i64, Option<String>, String)> = conn
+                .query_row(
+                    "SELECT resets_at, plan_type, captured_at
+                     FROM snapshots
+                     WHERE account_id = ?1 AND window = 'weekly'
+                     ORDER BY captured_at DESC, id DESC
+                     LIMIT 1",
+                    params![id],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?;
+
+            if let Some((resets_at, plan_type, captured_at)) = latest {
+                conn.execute(
+                    "UPDATE accounts
+                     SET weekly_anchor = ?1,
+                         plan_type = COALESCE(plan_type, ?2),
+                         last_seen_at = COALESCE(last_seen_at, ?3)
+                     WHERE id = ?4",
+                    params![resets_at, plan_type, captured_at, id],
+                )
+                .map_err(|e| e.to_string())?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn repair_mixed_accounts(&self) -> Result<Vec<Account>, String> {
+        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+        Self::repair_mixed_unexpired_codex_accounts(&mut conn)
+    }
+
+    fn repair_mixed_unexpired_codex_accounts(
+        conn: &mut Connection,
+    ) -> Result<Vec<Account>, String> {
+        #[derive(Clone)]
+        struct AnchorCluster {
+            anchor: i64,
+            first_captured_norm: String,
+            last_captured_norm: String,
+            plan_type: Option<String>,
+            weekly_ids: Vec<i64>,
+            captured_pairs: HashSet<(String, Option<String>)>,
+        }
+
+        let now_unix = Utc::now().timestamp();
+        let ignored_raw: Option<String> = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'ignored_codex_anchors'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        let ignored_anchors: Vec<IgnoredAnchor> = ignored_raw
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+
+        let accounts: Vec<Account> = {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id, label, provider, source, path, color, created_at,
+                            weekly_anchor, plan_type, last_seen_at, auto_label
+                     FROM accounts ORDER BY created_at ASC",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map([], Self::row_to_account)
+                .map_err(|e| e.to_string())?;
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())?
+        };
+
+        let mut total_account_count = accounts.len();
+        let mut codex_ordinal = accounts.iter().filter(|a| a.provider == "codex").count();
+        let mut sibling_anchors: Vec<(String, String, Option<i64>)> = accounts
+            .iter()
+            .filter(|a| a.provider == "codex" && a.source == "codex_home")
+            .filter_map(|a| {
+                let p = a.path.as_deref()?.trim();
+                if p.is_empty() {
+                    return None;
+                }
+                Some((normalize_path_key(Path::new(p)), a.id.clone(), a.weekly_anchor))
+            })
+            .collect();
+
+        let mut created_accounts = Vec::new();
+
+        for acc in &accounts {
+            if acc.provider != "codex" || acc.source != "codex_home" {
+                continue;
+            }
+            let Some(base_path) = acc.path.as_deref().map(str::trim).filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+            let norm_path = normalize_path_key(Path::new(base_path));
+
+            let rows: Vec<(i64, String, i64, Option<String>, Option<String>)> = {
+                let mut stmt = conn
+                    .prepare(
+                        "SELECT id, captured_at, resets_at, plan_type, source_file
+                         FROM snapshots
+                         WHERE account_id = ?1 AND window = 'weekly' AND resets_at > ?2
+                         ORDER BY captured_at ASC, id ASC",
+                    )
+                    .map_err(|e| e.to_string())?;
+                let mapped = stmt
+                    .query_map(params![acc.id, now_unix], |row| {
+                        Ok((
+                            row.get(0)?,
+                            row.get(1)?,
+                            row.get(2)?,
+                            row.get(3)?,
+                            row.get(4)?,
+                        ))
+                    })
+                    .map_err(|e| e.to_string())?;
+                mapped
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|e| e.to_string())?
+            };
+
+            let mut clusters: Vec<AnchorCluster> = Vec::new();
+            for (snap_id, captured_at, resets_at, plan_type, source_file) in rows {
+                let cap_norm = normalize_utc_iso(&captured_at);
+                if let Some(c) = clusters
+                    .iter_mut()
+                    .find(|c| (c.anchor - resets_at).abs() <= ANCHOR_TOLERANCE_SECS)
+                {
+                    c.anchor = resets_at;
+                    if cap_norm < c.first_captured_norm {
+                        c.first_captured_norm = cap_norm.clone();
+                    }
+                    if cap_norm >= c.last_captured_norm {
+                        c.last_captured_norm = cap_norm;
+                    }
+                    if plan_type.is_some() {
+                        c.plan_type = plan_type;
+                    }
+                    c.weekly_ids.push(snap_id);
+                    c.captured_pairs.insert((captured_at, source_file));
+                } else {
+                    let mut pairs = HashSet::new();
+                    pairs.insert((captured_at, source_file));
+                    clusters.push(AnchorCluster {
+                        anchor: resets_at,
+                        first_captured_norm: cap_norm.clone(),
+                        last_captured_norm: cap_norm,
+                        plan_type,
+                        weekly_ids: vec![snap_id],
+                        captured_pairs: pairs,
+                    });
+                }
+            }
+
+            if clusters.len() < 2 {
+                continue;
+            }
+
+            let norm_created = normalize_utc_iso(&acc.created_at);
+            let primary_idx = clusters
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| {
+                    c.last_captured_norm <= norm_created || c.first_captured_norm <= norm_created
+                })
+                .max_by(|(_, a), (_, b)| a.last_captured_norm.cmp(&b.last_captured_norm))
+                .map(|(idx, _)| idx)
+                .unwrap_or_else(|| {
+                    clusters
+                        .iter()
+                        .enumerate()
+                        .min_by(|(_, a), (_, b)| a.first_captured_norm.cmp(&b.first_captured_norm))
+                        .map(|(idx, _)| idx)
+                        .unwrap_or(0)
+                });
+
+            let primary = &clusters[primary_idx];
+            conn.execute(
+                "UPDATE accounts
+                 SET weekly_anchor = ?1,
+                     plan_type = COALESCE(?2, plan_type),
+                     last_seen_at = ?3
+                 WHERE id = ?4",
+                params![
+                    primary.anchor,
+                    primary.plan_type,
+                    primary.last_captured_norm,
+                    acc.id
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+
+            for entry in &mut sibling_anchors {
+                if entry.1 == acc.id {
+                    entry.2 = Some(primary.anchor);
+                }
+            }
+
+            let mut foreign: Vec<AnchorCluster> = clusters
+                .into_iter()
+                .enumerate()
+                .filter(|(idx, _)| *idx != primary_idx)
+                .map(|(_, c)| c)
+                .collect();
+            foreign.sort_by(|a, b| b.last_captured_norm.cmp(&a.last_captured_norm));
+
+            for cluster in foreign {
+                let is_ignored = ignored_anchors.iter().any(|ig| {
+                    ig.path == norm_path && (ig.anchor - cluster.anchor).abs() <= ANCHOR_TOLERANCE_SECS
+                });
+                if is_ignored {
+                    continue;
+                }
+
+                let existing_sibling_id = sibling_anchors
+                    .iter()
+                    .find(|(p, sid, anchor)| {
+                        p == &norm_path
+                            && sid != &acc.id
+                            && anchor
+                                .map(|a| (a - cluster.anchor).abs() <= ANCHOR_TOLERANCE_SECS)
+                                .unwrap_or(false)
+                    })
+                    .map(|(_, sid, _)| sid.clone());
+
+                let target_id = if let Some(sid) = existing_sibling_id {
+                    sid
+                } else {
+                    let new_id = Uuid::new_v4().to_string();
+                    let created_at = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
+                    let color = AUTO_PALETTE[total_account_count % AUTO_PALETTE.len()].to_string();
+                    total_account_count += 1;
+                    codex_ordinal += 1;
+                    let label = make_auto_label(
+                        cluster.plan_type.as_deref(),
+                        codex_ordinal,
+                        Some(cluster.anchor),
+                    );
+
+                    conn.execute(
+                        "INSERT INTO accounts
+                         (id, label, provider, source, path, color, created_at, weekly_anchor, plan_type, last_seen_at, auto_label)
+                         VALUES (?1, ?2, 'codex', 'codex_home', ?3, ?4, ?5, ?6, ?7, ?8, 1)",
+                        params![
+                            new_id,
+                            label,
+                            base_path,
+                            color,
+                            created_at,
+                            cluster.anchor,
+                            cluster.plan_type,
+                            cluster.last_captured_norm
+                        ],
+                    )
+                    .map_err(|e| e.to_string())?;
+
+                    sibling_anchors.push((norm_path.clone(), new_id.clone(), Some(cluster.anchor)));
+                    created_accounts.push(Account {
+                        id: new_id.clone(),
+                        label,
+                        provider: "codex".to_string(),
+                        source: "codex_home".to_string(),
+                        path: Some(base_path.to_string()),
+                        color,
+                        created_at,
+                        weekly_anchor: Some(cluster.anchor),
+                        plan_type: cluster.plan_type.clone(),
+                        last_seen_at: Some(cluster.last_captured_norm.clone()),
+                        auto_label: true,
+                    });
+                    new_id
+                };
+
+                let tx = conn.transaction().map_err(|e| e.to_string())?;
+                for snap_id in &cluster.weekly_ids {
+                    tx.execute(
+                        "UPDATE OR IGNORE snapshots SET account_id = ?1 WHERE id = ?2",
+                        params![target_id, snap_id],
+                    )
+                    .map_err(|e| e.to_string())?;
+                    tx.execute(
+                        "DELETE FROM snapshots WHERE id = ?1 AND account_id = ?2",
+                        params![snap_id, acc.id],
+                    )
+                    .map_err(|e| e.to_string())?;
+                }
+                for (cap_at, src_file) in &cluster.captured_pairs {
+                    tx.execute(
+                        "UPDATE OR IGNORE snapshots
+                         SET account_id = ?1
+                         WHERE account_id = ?2 AND window = '5h' AND captured_at = ?3 AND source_file IS ?4",
+                        params![target_id, acc.id, cap_at, src_file],
+                    )
+                    .map_err(|e| e.to_string())?;
+                    tx.execute(
+                        "DELETE FROM snapshots
+                         WHERE account_id = ?1 AND window = '5h' AND captured_at = ?2 AND source_file IS ?3",
+                        params![acc.id, cap_at, src_file],
+                    )
+                    .map_err(|e| e.to_string())?;
+                }
+                tx.execute(
+                    "UPDATE accounts
+                     SET weekly_anchor = COALESCE(weekly_anchor, ?1),
+                         plan_type = COALESCE(?2, plan_type),
+                         last_seen_at = CASE
+                             WHEN last_seen_at IS NULL OR last_seen_at < ?3 THEN ?3
+                             ELSE last_seen_at
+                         END
+                     WHERE id = ?4",
+                    params![
+                        cluster.anchor,
+                        cluster.plan_type,
+                        cluster.last_captured_norm,
+                        target_id
+                    ],
+                )
+                .map_err(|e| e.to_string())?;
+                tx.commit().map_err(|e| e.to_string())?;
+            }
+        }
+
+        Ok(created_accounts)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::account_router::{route_record, KnownIdentity, RouteDecision};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_db_path(name: &str) -> std::path::PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir()
+            .join(format!("quota_pulse_db_test_{name}_{nanos}"))
+            .join("test.db")
+    }
+
+    #[test]
+    fn backfills_weekly_anchor_for_legacy_account_without_anchor() {
+        let db_path = temp_db_path("backfill");
+        let anchor_old = Utc::now().timestamp() + 300_000;
+        let anchor_new = anchor_old + 50_000;
+        let acc_id: String;
+
+        {
+            let db = DbState::open(&db_path).unwrap();
+            let acc = db
+                .add_account(
+                    "Legacy User".to_string(),
+                    "codex".to_string(),
+                    "codex_home".to_string(),
+                    Some(r"C:\Users\test\.codex".to_string()),
+                    "#6366F1".to_string(),
+                )
+                .unwrap();
+            acc_id = acc.id.clone();
+
+            db.insert_synced_snapshot(
+                &acc_id,
+                "2026-11-26T16:36:37.337Z",
+                "weekly",
+                14.0,
+                anchor_old,
+                Some("plus"),
+                "rollout-old.jsonl",
+            )
+            .unwrap();
+        }
+
+        // Re-open DB simulating app upgrade migration
+        let reopened = DbState::open(&db_path).unwrap();
+        let accounts = reopened.list_accounts().unwrap();
+        assert_eq!(accounts.len(), 1);
+        assert_eq!(accounts[0].weekly_anchor, Some(anchor_old));
+        assert_eq!(accounts[0].plan_type.as_deref(), Some("plus"));
+
+        let known = vec![KnownIdentity {
+            account_id: accounts[0].id.clone(),
+            weekly_anchor: accounts[0].weekly_anchor,
+            last_seen_unix: 1_795_000_000,
+        }];
+        let decision = route_record(
+            &known,
+            Some(anchor_new),
+            Utc::now().timestamp(),
+            Some(&accounts[0].id),
+            &[],
+        );
+        assert_eq!(decision, RouteDecision::NewAccount { anchor: anchor_new });
+
+        let _ = std::fs::remove_dir_all(db_path.parent().unwrap());
+    }
+
+    #[test]
+    fn repairs_mixed_unexpired_codex_accounts_preserving_created_at_owner() {
+        let db_path = temp_db_path("repair");
+        let now = Utc::now().timestamp();
+        let anchor1 = now + 200_000; // Nov 24-26 first cycle
+        let anchor2 = now + 450_000; // Nov 26 active cycle at card creation
+        let anchor3 = now + 500_000; // Nov 28 new account logged in later
+        let acc_id: String;
+
+        {
+            let db = DbState::open(&db_path).unwrap();
+            let conn = db.conn.lock().unwrap();
+            acc_id = Uuid::new_v4().to_string();
+            conn.execute(
+                "INSERT INTO accounts (id, label, provider, source, path, color, created_at, weekly_anchor)
+                 VALUES (?1, 'nvhoang011199@gmail.com', 'codex', 'codex_home', 'C:\\Users\\hoang\\.codex', '#6366F1', '2026-11-26T16:50:54.147952400+00:00', ?2)",
+                params![acc_id, anchor3],
+            )
+            .unwrap();
+            drop(conn);
+
+            for (ts, w_pct, h_pct, anchor, src) in [
+                ("2026-11-25T10:00:00.000Z", 50.0, 20.0, anchor1, "f1.jsonl"),
+                ("2026-11-26T15:00:00.000Z", 12.0, 45.0, anchor2, "f2.jsonl"),
+                ("2026-11-26T16:36:37.337Z", 14.0, 89.0, anchor2, "f2.jsonl"),
+                ("2026-11-28T06:40:14.071Z", 2.0, 0.0, anchor3, "f3.jsonl"),
+            ] {
+                db.insert_synced_snapshot(&acc_id, ts, "weekly", w_pct, anchor, Some("plus"), src)
+                    .unwrap();
+                db.insert_synced_snapshot(&acc_id, ts, "5h", h_pct, now + 18000, Some("plus"), src)
+                    .unwrap();
+            }
+        }
+
+        let reopened = DbState::open(&db_path).unwrap();
+        let statuses = reopened.get_latest_statuses().unwrap();
+        assert_eq!(statuses.len(), 3);
+
+        let orig = statuses
+            .iter()
+            .find(|s| s.account.id == acc_id)
+            .expect("original account preserved");
+        assert_eq!(orig.account.label, "nvhoang011199@gmail.com");
+        assert_eq!(orig.account.weekly_anchor, Some(anchor2));
+        assert_eq!(orig.window_weekly.as_ref().unwrap().used_percent, 14.0);
+        assert_eq!(orig.window_5h.as_ref().unwrap().used_percent, 89.0);
+
+        let split_new = statuses
+            .iter()
+            .find(|s| s.account.weekly_anchor == Some(anchor3))
+            .expect("new account split");
+        assert_ne!(split_new.account.id, acc_id);
+        assert_eq!(split_new.window_weekly.as_ref().unwrap().used_percent, 2.0);
+        assert_eq!(split_new.window_5h.as_ref().unwrap().used_percent, 0.0);
+
+        // Idempotent when called again
+        let second = reopened.repair_mixed_accounts().unwrap();
+        assert!(second.is_empty());
+
+        // Ignored anchor is not recreated
+        let db_path_ig = temp_db_path("repair_ignored");
+        {
+            let db = DbState::open(&db_path_ig).unwrap();
+            let acc = db
+                .add_account(
+                    "Main".to_string(),
+                    "codex".to_string(),
+                    "codex_home".to_string(),
+                    Some(r"C:\Users\hoang\.codex".to_string()),
+                    "#6366F1".to_string(),
+                )
+                .unwrap();
+            {
+                let conn = db.conn.lock().unwrap();
+                conn.execute(
+                    "UPDATE accounts SET created_at = '2026-11-26T11:00:00.000Z' WHERE id = ?1",
+                    params![acc.id],
+                )
+                .unwrap();
+            }
+            db.insert_synced_snapshot(&acc.id, "2026-11-26T10:00:00.000Z", "weekly", 10.0, anchor1, Some("plus"), "a.jsonl").unwrap();
+            db.insert_synced_snapshot(&acc.id, "2026-11-26T12:00:00.000Z", "weekly", 2.0, anchor3, Some("plus"), "b.jsonl").unwrap();
+            db.set_json_setting(
+                "ignored_codex_anchors",
+                &vec![IgnoredAnchor {
+                    path: r"c:\users\hoang\.codex".to_string(),
+                    anchor: anchor3,
+                }],
+            )
+            .unwrap();
+        }
+        let reopened_ig = DbState::open(&db_path_ig).unwrap();
+        assert_eq!(reopened_ig.list_accounts().unwrap().len(), 1);
+
+        let _ = std::fs::remove_dir_all(db_path.parent().unwrap());
+        let _ = std::fs::remove_dir_all(db_path_ig.parent().unwrap());
     }
 }

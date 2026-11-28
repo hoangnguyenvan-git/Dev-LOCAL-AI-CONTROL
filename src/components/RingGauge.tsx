@@ -139,7 +139,7 @@ export function RingGauge({ title, windowState, settings, displayMode }: RingGau
               {pctText}
             </motion.span>
           ) : (
-            <span className="font-mono-tabular text-2xl font-bold tracking-tight text-slate-400 dark:text-slate-500">
+            <span className="font-mono-tabular text-2xl font-bold tracking-tight text-slate-400 dark:text-slate-400">
               --
             </span>
           )}
@@ -151,7 +151,7 @@ export function RingGauge({ title, windowState, settings, displayMode }: RingGau
 
       <div className="mt-2.5 flex flex-col items-center gap-0.5 text-center">
         {!windowState.hasData ? (
-          <span className="font-mono-tabular text-xs text-slate-400 dark:text-slate-500">
+          <span className="font-mono-tabular text-xs text-slate-400 dark:text-slate-400">
             Chưa có log
           </span>
         ) : windowState.isEstimatedReset ? (

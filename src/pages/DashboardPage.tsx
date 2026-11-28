@@ -2,12 +2,13 @@ import { useEffect, useState } from "react";
 import { AccountCard } from "../components/AccountCard";
 import { BestAccountBanner } from "../components/BestAccountBanner";
 import { DashboardSidePanel } from "../components/DashboardSidePanel";
-import { pickBestAccount, type Account, type AccountStatus, type AppSettings, type DisplayMode } from "../lib/types";
+import { pickBestAccount, type Account, type AccountStatus, type AppSettings, type ColorMode, type DisplayMode } from "../lib/types";
 
 interface DashboardPageProps {
   statuses: AccountStatus[];
   settings: AppSettings;
   displayMode: DisplayMode;
+  colorMode: ColorMode;
   scanningTarget: "all" | string | null;
   nowUnix: number;
   onRescan: (accountId: string) => void;
@@ -22,6 +23,7 @@ export function DashboardPage({
   statuses,
   settings,
   displayMode,
+  colorMode,
   scanningTarget,
   nowUnix,
   onRescan,
@@ -89,6 +91,7 @@ export function DashboardPage({
               statuses={statuses}
               settings={settings}
               displayMode={displayMode}
+              colorMode={colorMode}
               focusedAccountId={chartAccountId}
               onSelectChartAccount={setChartAccountId}
               nowUnix={nowUnix}

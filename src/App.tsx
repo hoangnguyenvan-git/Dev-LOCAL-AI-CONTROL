@@ -67,6 +67,7 @@ export function App() {
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", colorMode === "dark");
+    document.documentElement.style.colorScheme = colorMode;
     try {
       localStorage.setItem("quota_pulse_color_mode", colorMode);
     } catch {
@@ -325,7 +326,7 @@ export function App() {
                 onClick={() => setColorMode((m) => (m === "light" ? "dark" : "light"))}
                 title={colorMode === "light" ? "Chuyển sang giao diện Tối" : "Chuyển sang giao diện Sáng"}
                 aria-label="Chuyển đổi chế độ Sáng hoặc Tối"
-                className="flex h-8 w-8 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 shadow-xs transition hover:border-indigo-300 hover:text-indigo-600 dark:border-slate-700 dark:bg-slate-800 dark:text-amber-300 dark:hover:border-sky-400"
+                className="flex h-8 w-8 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 shadow-xs transition hover:border-indigo-300 hover:text-indigo-600 dark:border-slate-700 dark:bg-slate-800 dark:text-amber-300 dark:hover:border-sky-400 dark:hover:bg-slate-700/80 dark:hover:text-amber-200"
               >
                 {colorMode === "light" ? (
                   <Moon className="h-4 w-4" />
@@ -340,7 +341,7 @@ export function App() {
                 onClick={handleRescanAll}
                 disabled={scanningTarget !== null}
                 title="Quét lại log toàn bộ tài khoản (Ctrl+R)"
-                className="flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 shadow-xs transition hover:border-indigo-300 hover:text-indigo-600 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-indigo-400"
+                className="flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 shadow-xs transition hover:border-indigo-300 hover:text-indigo-600 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-indigo-400 dark:hover:bg-slate-700/80 dark:hover:text-indigo-300"
               >
                 <RefreshCw
                   className={`h-3.5 w-3.5 ${scanningTarget === "all" ? "animate-spin" : ""}`}
@@ -429,6 +430,7 @@ export function App() {
                       statuses={statuses}
                       settings={settings}
                       displayMode={displayMode}
+                      colorMode={colorMode}
                       scanningTarget={scanningTarget}
                       nowUnix={nowUnix}
                       onRescan={handleRescanOne}
