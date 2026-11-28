@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -131,6 +131,48 @@ pub fn read_jsonl_incremental(
     Ok((next_offset, results))
 }
 
+/// Parses a `session_meta` JSONL line to extract `payload.creator_account_id` (an opaque UUID,
+/// never an email or credential). Returns `None` for other event types or missing/malformed fields.
+pub fn parse_session_meta_account_id(line: &str) -> Option<String> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let root: Value = serde_json::from_str(trimmed).ok()?;
+    if root.get("type")?.as_str()? != "session_meta" {
+        return None;
+    }
+    let cid = root
+        .get("payload")?
+        .get("creator_account_id")?
+        .as_str()?
+        .trim();
+    if cid.is_empty() {
+        None
+    } else {
+        Some(cid.to_string())
+    }
+}
+
+/// Opens a Codex session JSONL file read-only and scans up to the first 10 lines
+/// for `session_meta.payload.creator_account_id`.
+pub fn read_session_creator_account_id(path: &Path) -> Option<String> {
+    let file = File::open(path).ok()?;
+    let mut reader = BufReader::new(file);
+    let mut line = String::new();
+    for _ in 0..10 {
+        line.clear();
+        let n = reader.read_line(&mut line).ok()?;
+        if n == 0 {
+            break;
+        }
+        if let Some(cid) = parse_session_meta_account_id(&line) {
+            return Some(cid);
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -168,5 +210,21 @@ mod tests {
     fn skips_token_count_with_null_rate_limits() {
         let line = r#"{"timestamp":"2026-11-26T14:45:28.496Z","payload":{"type":"token_count","rate_limits":null}}"#;
         assert!(parse_codex_line(line).is_none());
+    }
+
+    #[test]
+    fn parses_session_meta_creator_account_id() {
+        let valid = r#"{"timestamp":"2026-11-28T06:43:16.000Z","type":"session_meta","payload":{"creator_account_id":"c1d64041-1111-2222-3333-444455556666","creator_user_id":"user-qlu52"}}"#;
+        assert_eq!(
+            parse_session_meta_account_id(valid).as_deref(),
+            Some("c1d64041-1111-2222-3333-444455556666")
+        );
+
+        let non_meta = r#"{"timestamp":"2026-11-28T06:43:20.000Z","type":"event_msg","payload":{"type":"token_count"}}"#;
+        assert!(parse_session_meta_account_id(non_meta).is_none());
+
+        let missing = r#"{"timestamp":"2026-11-28T06:43:16.000Z","type":"session_meta","payload":{"creator_account_id":"   "}}"#;
+        assert!(parse_session_meta_account_id(missing).is_none());
+        assert!(parse_session_meta_account_id("{bad json").is_none());
     }
 }

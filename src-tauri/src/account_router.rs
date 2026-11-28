@@ -20,6 +20,7 @@ pub struct KnownIdentity {
     pub account_id: String,
     pub weekly_anchor: Option<i64>,
     pub last_seen_unix: i64,
+    pub codex_account_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,11 +28,38 @@ pub enum RouteDecision {
     Existing {
         account_id: String,
         new_anchor: Option<i64>,
+        bind_codex_account_id: Option<String>,
     },
     NewAccount {
         anchor: i64,
+        codex_account_id: Option<String>,
     },
     Ignore,
+}
+
+fn cid_owned_by_other(known: &[KnownIdentity], cid: &str, except_id: &str) -> bool {
+    known
+        .iter()
+        .any(|k| k.account_id != except_id && k.codex_account_id.as_deref() == Some(cid))
+}
+
+fn cid_owned_by_any(known: &[KnownIdentity], cid: &str) -> bool {
+    known
+        .iter()
+        .any(|k| k.codex_account_id.as_deref() == Some(cid))
+}
+
+fn compute_bind_cid(
+    known: &[KnownIdentity],
+    target: &KnownIdentity,
+    session_cid: Option<&str>,
+) -> Option<String> {
+    session_cid
+        .filter(|cid| {
+            target.codex_account_id.is_none()
+                && !cid_owned_by_other(known, cid, &target.account_id)
+        })
+        .map(str::to_string)
 }
 
 fn pick_preferred(
@@ -53,17 +81,32 @@ fn pick_preferred(
 pub fn route_record(
     known: &[KnownIdentity],
     weekly_resets_at: Option<i64>,
+    session_codex_account_id: Option<&str>,
     captured_unix: i64,
     active_id: Option<&str>,
     ignored_anchors: &[i64],
 ) -> RouteDecision {
     let all_refs: Vec<&KnownIdentity> = known.iter().collect();
 
+    // 1. No weekly window in record -> route by session_codex_account_id or preferred active
     let Some(w) = weekly_resets_at else {
+        if let Some(cid) = session_codex_account_id {
+            if let Some(k) = known
+                .iter()
+                .find(|k| k.codex_account_id.as_deref() == Some(cid))
+            {
+                return RouteDecision::Existing {
+                    account_id: k.account_id.clone(),
+                    new_anchor: None,
+                    bind_codex_account_id: None,
+                };
+            }
+        }
         let account_id = pick_preferred(&all_refs, active_id).unwrap_or_default();
         return RouteDecision::Existing {
             account_id,
             new_anchor: None,
+            bind_codex_account_id: None,
         };
     };
 
@@ -76,40 +119,103 @@ pub fn route_record(
                 .unwrap_or(false)
         })
         .collect();
-    if let Some(account_id) = pick_preferred(&matching, active_id) {
-        return RouteDecision::Existing {
-            account_id,
-            new_anchor: Some(w),
+    if !matching.is_empty() {
+        let matching_cid: Vec<&KnownIdentity> = session_codex_account_id
+            .map(|cid| {
+                matching
+                    .iter()
+                    .copied()
+                    .filter(|k| k.codex_account_id.as_deref() == Some(cid))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let pool = if matching_cid.is_empty() {
+            &matching
+        } else {
+            &matching_cid
         };
+        if let Some(account_id) = pick_preferred(pool, active_id) {
+            let bind_codex_account_id = pool
+                .iter()
+                .find(|k| k.account_id == account_id)
+                .and_then(|chosen| compute_bind_cid(known, chosen, session_codex_account_id));
+            return RouteDecision::Existing {
+                account_id,
+                new_anchor: Some(w),
+                bind_codex_account_id,
+            };
+        }
     }
 
-    // 3. Adopt existing account that has no anchor yet
-    let unanchored: Vec<&KnownIdentity> =
-        known.iter().filter(|k| k.weekly_anchor.is_none()).collect();
+    // 3. Match by permanent codex_account_id (unless its current weekly_anchor is unexpired & distinct,
+    // which indicates a resumed thread under a different logged-in account)
+    if let Some(cid) = session_codex_account_id {
+        if let Some(k) = known
+            .iter()
+            .find(|k| k.codex_account_id.as_deref() == Some(cid))
+        {
+            let is_unexpired_different = k
+                .weekly_anchor
+                .map(|a| {
+                    a + ANCHOR_TOLERANCE_SECS > captured_unix
+                        && (a - w).abs() > ANCHOR_TOLERANCE_SECS
+                })
+                .unwrap_or(false);
+            if !is_unexpired_different {
+                return RouteDecision::Existing {
+                    account_id: k.account_id.clone(),
+                    new_anchor: Some(w),
+                    bind_codex_account_id: None,
+                };
+            }
+        }
+    }
+
+    // 4. Adopt existing account that has no anchor yet
+    let unanchored: Vec<&KnownIdentity> = known
+        .iter()
+        .filter(|k| {
+            k.weekly_anchor.is_none()
+                && (k.codex_account_id.is_none()
+                    || k.codex_account_id.as_deref() == session_codex_account_id)
+        })
+        .collect();
     if let Some(account_id) = pick_preferred(&unanchored, active_id) {
+        let bind_codex_account_id = unanchored
+            .iter()
+            .find(|k| k.account_id == account_id)
+            .and_then(|chosen| compute_bind_cid(known, chosen, session_codex_account_id));
         return RouteDecision::Existing {
             account_id,
             new_anchor: Some(w),
+            bind_codex_account_id,
         };
     }
 
-    // 4. Natural weekly rollover: an account whose previous anchor has expired
+    // 5. Natural weekly rollover: an account whose previous anchor has expired
     let rolled_over: Vec<&KnownIdentity> = known
         .iter()
         .filter(|k| {
             k.weekly_anchor
                 .map(|a| a + ANCHOR_TOLERANCE_SECS <= captured_unix && w > a)
                 .unwrap_or(false)
+                && (k.codex_account_id.is_none()
+                    || k.codex_account_id.as_deref() == session_codex_account_id)
         })
         .collect();
     if let Some(account_id) = pick_preferred(&rolled_over, active_id) {
+        let bind_codex_account_id = rolled_over
+            .iter()
+            .find(|k| k.account_id == account_id)
+            .and_then(|chosen| compute_bind_cid(known, chosen, session_codex_account_id));
         return RouteDecision::Existing {
             account_id,
             new_anchor: Some(w),
+            bind_codex_account_id,
         };
     }
 
-    // 5. Explicitly deleted/ignored anchor for this CODEX_HOME
+    // 6. Explicitly deleted/ignored anchor for this CODEX_HOME
     if ignored_anchors
         .iter()
         .any(|&ig| (ig - w).abs() <= ANCHOR_TOLERANCE_SECS)
@@ -117,8 +223,14 @@ pub fn route_record(
         return RouteDecision::Ignore;
     }
 
-    // 6. Distinct unexpired weekly anchor -> split into a new account card
-    RouteDecision::NewAccount { anchor: w }
+    // 7. Distinct unexpired weekly anchor -> split into a new account card
+    let codex_account_id = session_codex_account_id
+        .filter(|cid| !cid_owned_by_any(known, cid))
+        .map(str::to_string);
+    RouteDecision::NewAccount {
+        anchor: w,
+        codex_account_id,
+    }
 }
 
 fn vietnamese_weekday(wd: Weekday) -> &'static str {
@@ -159,18 +271,34 @@ mod tests {
             account_id: account_id.to_string(),
             weekly_anchor,
             last_seen_unix,
+            codex_account_id: None,
+        }
+    }
+
+    fn id_cid(
+        account_id: &str,
+        weekly_anchor: Option<i64>,
+        last_seen_unix: i64,
+        cid: &str,
+    ) -> KnownIdentity {
+        KnownIdentity {
+            account_id: account_id.to_string(),
+            weekly_anchor,
+            last_seen_unix,
+            codex_account_id: Some(cid.to_string()),
         }
     }
 
     #[test]
     fn same_anchor_routes_to_existing() {
         let known = vec![id("acc-1", Some(2_000_000), 1_000_000)];
-        let d = route_record(&known, Some(2_000_000), 1_500_000, Some("acc-1"), &[]);
+        let d = route_record(&known, Some(2_000_000), None, 1_500_000, Some("acc-1"), &[]);
         assert_eq!(
             d,
             RouteDecision::Existing {
                 account_id: "acc-1".to_string(),
-                new_anchor: Some(2_000_000)
+                new_anchor: Some(2_000_000),
+                bind_codex_account_id: None,
             }
         );
     }
@@ -178,12 +306,20 @@ mod tests {
     #[test]
     fn jitter_within_tolerance_routes_to_existing() {
         let known = vec![id("acc-1", Some(2_000_000), 1_000_000)];
-        let d = route_record(&known, Some(2_000_300), 1_500_000, Some("acc-1"), &[]);
+        let d = route_record(
+            &known,
+            Some(2_000_300),
+            Some("cid-1"),
+            1_500_000,
+            Some("acc-1"),
+            &[],
+        );
         assert_eq!(
             d,
             RouteDecision::Existing {
                 account_id: "acc-1".to_string(),
-                new_anchor: Some(2_000_300)
+                new_anchor: Some(2_000_300),
+                bind_codex_account_id: Some("cid-1".to_string()),
             }
         );
     }
@@ -191,19 +327,33 @@ mod tests {
     #[test]
     fn different_unexpired_anchor_creates_new_account() {
         let known = vec![id("acc-1", Some(2_000_000), 1_000_000)];
-        let d = route_record(&known, Some(2_100_000), 1_500_000, Some("acc-1"), &[]);
-        assert_eq!(d, RouteDecision::NewAccount { anchor: 2_100_000 });
+        let d = route_record(
+            &known,
+            Some(2_100_000),
+            Some("cid-2"),
+            1_500_000,
+            Some("acc-1"),
+            &[],
+        );
+        assert_eq!(
+            d,
+            RouteDecision::NewAccount {
+                anchor: 2_100_000,
+                codex_account_id: Some("cid-2".to_string()),
+            }
+        );
     }
 
     #[test]
     fn expired_anchor_rollover_updates_existing() {
         let known = vec![id("acc-1", Some(2_000_000), 1_900_000)];
-        let d = route_record(&known, Some(2_604_800), 2_002_000, Some("acc-1"), &[]);
+        let d = route_record(&known, Some(2_604_800), None, 2_002_000, Some("acc-1"), &[]);
         assert_eq!(
             d,
             RouteDecision::Existing {
                 account_id: "acc-1".to_string(),
-                new_anchor: Some(2_604_800)
+                new_anchor: Some(2_604_800),
+                bind_codex_account_id: None,
             }
         );
     }
@@ -214,12 +364,13 @@ mod tests {
             id("acc-1", Some(2_000_000), 1_000_000),
             id("acc-2", Some(2_100_000), 1_200_000),
         ];
-        let d = route_record(&known, None, 1_500_000, Some("acc-2"), &[]);
+        let d = route_record(&known, None, None, 1_500_000, Some("acc-2"), &[]);
         assert_eq!(
             d,
             RouteDecision::Existing {
                 account_id: "acc-2".to_string(),
-                new_anchor: None
+                new_anchor: None,
+                bind_codex_account_id: None,
             }
         );
     }
@@ -227,12 +378,13 @@ mod tests {
     #[test]
     fn null_anchor_is_adopted() {
         let known = vec![id("acc-1", None, 1_000_000)];
-        let d = route_record(&known, Some(2_000_000), 1_500_000, Some("acc-1"), &[]);
+        let d = route_record(&known, Some(2_000_000), None, 1_500_000, Some("acc-1"), &[]);
         assert_eq!(
             d,
             RouteDecision::Existing {
                 account_id: "acc-1".to_string(),
-                new_anchor: Some(2_000_000)
+                new_anchor: Some(2_000_000),
+                bind_codex_account_id: None,
             }
         );
     }
@@ -243,11 +395,88 @@ mod tests {
         let d = route_record(
             &known,
             Some(2_200_200),
+            None,
             1_500_000,
             Some("acc-1"),
             &[2_200_000],
         );
         assert_eq!(d, RouteDecision::Ignore);
+    }
+
+    #[test]
+    fn resumed_thread_with_different_unexpired_anchor_does_not_steal_creator_id() {
+        let known = vec![
+            id_cid("acc-creator", Some(2_000_000), 1_000_000, "cid-creator"),
+            id_cid("acc-other", Some(2_100_000), 1_100_000, "cid-other"),
+        ];
+        // A thread created by cid-creator is resumed under a 3rd account (unexpired anchor 2_250_000).
+        let d = route_record(
+            &known,
+            Some(2_250_000),
+            Some("cid-creator"),
+            1_500_000,
+            Some("acc-creator"),
+            &[],
+        );
+        assert_eq!(
+            d,
+            RouteDecision::NewAccount {
+                anchor: 2_250_000,
+                codex_account_id: None,
+            }
+        );
+    }
+
+    #[test]
+    fn same_codex_account_id_matches_across_weekly_rollover_with_multiple_accounts() {
+        let known = vec![
+            id_cid("acc-1", Some(2_000_000), 1_900_000, "cid-1"),
+            id_cid("acc-2", Some(2_005_000), 1_950_000, "cid-2"),
+        ];
+        // Both anchors expired at 2_010_000; acc-2 was most recently active,
+        // but new session belongs to cid-1 -> must route to acc-1.
+        let d = route_record(
+            &known,
+            Some(2_604_800),
+            Some("cid-1"),
+            2_010_000,
+            Some("acc-2"),
+            &[],
+        );
+        assert_eq!(
+            d,
+            RouteDecision::Existing {
+                account_id: "acc-1".to_string(),
+                new_anchor: Some(2_604_800),
+                bind_codex_account_id: None,
+            }
+        );
+    }
+
+    #[test]
+    fn disambiguates_colliding_weekly_anchors_using_codex_account_id() {
+        let known = vec![
+            id_cid("acc-1", Some(2_000_000), 1_900_000, "cid-1"),
+            id_cid("acc-2", Some(2_000_200), 1_950_000, "cid-2"),
+        ];
+        // Both accounts share nearly identical weekly reset timestamps; active_id is acc-2,
+        // yet session_codex_account_id is cid-1 -> must pick acc-1.
+        let d = route_record(
+            &known,
+            Some(2_000_100),
+            Some("cid-1"),
+            1_960_000,
+            Some("acc-2"),
+            &[],
+        );
+        assert_eq!(
+            d,
+            RouteDecision::Existing {
+                account_id: "acc-1".to_string(),
+                new_anchor: Some(2_000_100),
+                bind_codex_account_id: None,
+            }
+        );
     }
 
     #[test]

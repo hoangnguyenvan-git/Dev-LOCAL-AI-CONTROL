@@ -43,6 +43,7 @@ pub struct Account {
     pub plan_type: Option<String>,
     pub last_seen_at: Option<String>,
     pub auto_label: bool,
+    pub codex_account_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -171,6 +172,7 @@ impl DbState {
             "auto_label",
             "INTEGER NOT NULL DEFAULT 0",
         )?;
+        Self::ensure_column(&conn, "accounts", "codex_account_id", "TEXT")?;
 
         Self::backfill_account_identities(&conn)?;
         Self::repair_mixed_unexpired_codex_accounts(&mut conn)?;
@@ -214,6 +216,7 @@ impl DbState {
             plan_type: row.get(8)?,
             last_seen_at: row.get(9)?,
             auto_label: row.get::<_, i64>(10).unwrap_or(0) != 0,
+            codex_account_id: row.get(11)?,
         })
     }
 
@@ -222,7 +225,7 @@ impl DbState {
         let mut stmt = conn
             .prepare(
                 "SELECT id, label, provider, source, path, color, created_at,
-                        weekly_anchor, plan_type, last_seen_at, auto_label
+                        weekly_anchor, plan_type, last_seen_at, auto_label, codex_account_id
                  FROM accounts ORDER BY created_at ASC",
             )
             .map_err(|e| e.to_string())?;
@@ -277,6 +280,7 @@ impl DbState {
             plan_type: None,
             last_seen_at: None,
             auto_label: false,
+            codex_account_id: None,
         })
     }
 
@@ -315,7 +319,7 @@ impl DbState {
         let acc = conn
             .query_row(
                 "SELECT id, label, provider, source, path, color, created_at,
-                        weekly_anchor, plan_type, last_seen_at, auto_label
+                        weekly_anchor, plan_type, last_seen_at, auto_label, codex_account_id
                  FROM accounts WHERE id = ?1",
                 params![id],
                 Self::row_to_account,
@@ -331,18 +335,82 @@ impl DbState {
         weekly_anchor: Option<i64>,
         plan_type: Option<String>,
         last_seen_at: Option<String>,
+        codex_account_id: Option<String>,
     ) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         conn.execute(
             "UPDATE accounts
              SET weekly_anchor = COALESCE(?1, weekly_anchor),
                  plan_type = COALESCE(?2, plan_type),
-                 last_seen_at = COALESCE(?3, last_seen_at)
-             WHERE id = ?4",
-            params![weekly_anchor, plan_type, last_seen_at, id],
+                 last_seen_at = COALESCE(?3, last_seen_at),
+                 codex_account_id = COALESCE(?4, codex_account_id)
+             WHERE id = ?5",
+            params![weekly_anchor, plan_type, last_seen_at, codex_account_id, id],
         )
         .map_err(|e| e.to_string())?;
         Ok(())
+    }
+
+    pub fn set_account_path(&self, id: &str, path: &str) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "UPDATE accounts
+             SET path = ?1
+             WHERE id = ?2 AND (path IS NULL OR TRIM(path) = '')",
+            params![path, id],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn list_distinct_source_files_for_account(
+        &self,
+        account_id: &str,
+        limit: usize,
+    ) -> Result<Vec<String>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT source_file
+                 FROM snapshots
+                 WHERE account_id = ?1
+                   AND window = 'weekly'
+                   AND source_file IS NOT NULL
+                   AND source_file != 'manual'
+                   AND source_file NOT LIKE 'sync:%'
+                 GROUP BY source_file
+                 ORDER BY MAX(captured_at) DESC
+                 LIMIT ?2",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![account_id, limit as i64], |row| {
+                row.get::<_, String>(0)
+            })
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r.map_err(|e| e.to_string())?);
+        }
+        Ok(out)
+    }
+
+    pub fn get_first_weekly_account_for_file(
+        &self,
+        source_file: &str,
+    ) -> Result<Option<String>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.query_row(
+            "SELECT account_id
+             FROM snapshots
+             WHERE source_file = ?1 AND window = 'weekly'
+             ORDER BY captured_at ASC, id ASC
+             LIMIT 1",
+            params![source_file],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())
     }
 
     pub fn set_auto_label(&self, id: &str, auto_label: bool) -> Result<(), String> {
@@ -595,7 +663,7 @@ impl DbState {
             "SELECT id, account_id, captured_at, window, used_percent, resets_at, plan_type, source_file
              FROM snapshots
              WHERE account_id = ?1 AND window = ?2
-             ORDER BY resets_at DESC, captured_at DESC, used_percent DESC, id DESC
+             ORDER BY CAST((resets_at + 450) / 900 AS INTEGER) DESC, captured_at DESC, used_percent DESC, id DESC
              LIMIT 1",
             params![account_id, window],
             |row| {
@@ -842,7 +910,7 @@ impl DbState {
             let mut stmt = conn
                 .prepare(
                     "SELECT id, label, provider, source, path, color, created_at,
-                            weekly_anchor, plan_type, last_seen_at, auto_label
+                            weekly_anchor, plan_type, last_seen_at, auto_label, codex_account_id
                      FROM accounts ORDER BY created_at ASC",
                 )
                 .map_err(|e| e.to_string())?;
@@ -1052,6 +1120,7 @@ impl DbState {
                         plan_type: cluster.plan_type.clone(),
                         last_seen_at: Some(cluster.last_captured_norm.clone()),
                         auto_label: true,
+                        codex_account_id: None,
                     });
                     new_id
                 };
@@ -1168,15 +1237,23 @@ mod tests {
             account_id: accounts[0].id.clone(),
             weekly_anchor: accounts[0].weekly_anchor,
             last_seen_unix: 1_795_000_000,
+            codex_account_id: accounts[0].codex_account_id.clone(),
         }];
         let decision = route_record(
             &known,
             Some(anchor_new),
+            None,
             Utc::now().timestamp(),
             Some(&accounts[0].id),
             &[],
         );
-        assert_eq!(decision, RouteDecision::NewAccount { anchor: anchor_new });
+        assert_eq!(
+            decision,
+            RouteDecision::NewAccount {
+                anchor: anchor_new,
+                codex_account_id: None,
+            }
+        );
 
         let _ = std::fs::remove_dir_all(db_path.parent().unwrap());
     }
@@ -1277,5 +1354,67 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(db_path.parent().unwrap());
         let _ = std::fs::remove_dir_all(db_path_ig.parent().unwrap());
+    }
+
+    #[test]
+    fn fetch_latest_window_ignores_one_second_resets_at_jitter() {
+        let db_path = temp_db_path("jitter");
+        let db = DbState::open(&db_path).unwrap();
+        let acc = db
+            .add_account(
+                "Jitter User".to_string(),
+                "codex".to_string(),
+                "codex_home".to_string(),
+                Some(r"C:\Users\test\.codex".to_string()),
+                "#6366F1".to_string(),
+            )
+            .unwrap();
+
+        let base_reset = 1_796_309_075;
+        // Older snapshot had +1s jitter in resets_at and 11% used
+        db.insert_synced_snapshot(
+            &acc.id,
+            "2026-11-26T15:05:14.534Z",
+            "weekly",
+            11.0,
+            base_reset + 1,
+            Some("plus"),
+            "f1.jsonl",
+        )
+        .unwrap();
+        // Newer snapshot has base_reset (1s smaller) and 14% used
+        db.insert_synced_snapshot(
+            &acc.id,
+            "2026-11-26T16:36:59.417Z",
+            "weekly",
+            14.0,
+            base_reset,
+            Some("plus"),
+            "f1.jsonl",
+        )
+        .unwrap();
+
+        let statuses = db.get_latest_statuses().unwrap();
+        let w = statuses[0].window_weekly.as_ref().unwrap();
+        assert_eq!(w.used_percent, 14.0);
+        assert_eq!(w.resets_at, base_reset);
+
+        // Genuinely newer cycle (+5h = +18000s) still wins even if captured_at is earlier (clock skew)
+        db.insert_synced_snapshot(
+            &acc.id,
+            "2026-11-26T16:00:00.000Z",
+            "weekly",
+            2.0,
+            base_reset + 18_000,
+            Some("plus"),
+            "f2.jsonl",
+        )
+        .unwrap();
+        let statuses2 = db.get_latest_statuses().unwrap();
+        let w2 = statuses2[0].window_weekly.as_ref().unwrap();
+        assert_eq!(w2.used_percent, 2.0);
+        assert_eq!(w2.resets_at, base_reset + 18_000);
+
+        let _ = std::fs::remove_dir_all(db_path.parent().unwrap());
     }
 }

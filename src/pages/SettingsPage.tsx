@@ -540,7 +540,7 @@ export function SettingsPage({
             <p className="text-xs text-slate-500 dark:text-slate-400">
               Phiên bản hiện tại:{" "}
               <span className="font-mono-tabular font-semibold text-indigo-600 dark:text-sky-300">
-                v0.1.3
+                v0.1.4
               </span>{" "}
               · Chỉ kết nối GitHub Releases của repo khi kiểm tra cập nhật.
             </p>

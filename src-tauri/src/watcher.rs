@@ -1,5 +1,5 @@
 use crate::account_router::{make_auto_label, normalize_path_key, route_record, KnownIdentity, RouteDecision};
-use crate::codex_parser::{read_jsonl_incremental, ParsedRateLimits};
+use crate::codex_parser::{read_jsonl_incremental, read_session_creator_account_id, ParsedRateLimits};
 use crate::db::{Account, AccountStatus, AppSettings, DbState, IgnoredAnchor, SnapshotRecord};
 use crate::sync;
 use chrono::{DateTime, Utc};
@@ -43,6 +43,51 @@ struct TouchedIdentity {
     plan: Option<String>,
     last_captured_at: Option<String>,
     last_captured_unix: i64,
+    codex_account_id: Option<String>,
+}
+
+/// Populates missing `codex_account_id` fields on existing `codex_home` accounts
+/// by reading `session_meta.payload.creator_account_id` from local JSONL files whose
+/// very first `weekly` snapshot belongs to that account (safe against resumed threads).
+pub fn backfill_codex_account_ids(db: &DbState) -> Result<usize, String> {
+    let accounts = db.list_accounts()?;
+    let mut used_cids: HashSet<String> = accounts
+        .iter()
+        .filter_map(|a| a.codex_account_id.clone())
+        .collect();
+    let mut updated = 0usize;
+
+    for acc in accounts {
+        if acc.provider != "codex"
+            || acc.source != "codex_home"
+            || acc.codex_account_id.is_some()
+        {
+            continue;
+        }
+        let Ok(files) = db.list_distinct_source_files_for_account(&acc.id, 15) else {
+            continue;
+        };
+        for src in files {
+            let Ok(Some(first_acc_id)) = db.get_first_weekly_account_for_file(&src) else {
+                continue;
+            };
+            if first_acc_id != acc.id {
+                continue;
+            }
+            let Some(cid) = read_session_creator_account_id(Path::new(&src)) else {
+                continue;
+            };
+            if used_cids.contains(&cid) {
+                continue;
+            }
+            db.set_account_identity(&acc.id, None, None, None, Some(cid.clone()))?;
+            used_cids.insert(cid);
+            updated += 1;
+            break;
+        }
+    }
+
+    Ok(updated)
 }
 
 /// Scans `<CODEX_HOME>/sessions/**/*.jsonl` read-only using stored byte offsets,
@@ -62,16 +107,28 @@ pub fn scan_codex_home(db: &DbState, base_path: &str) -> Result<ScanOutcome, Str
         .filter(|a| {
             a.provider == "codex"
                 && a.source == "codex_home"
-                && a.path
-                    .as_deref()
-                    .map(|p| normalize_path_key(Path::new(p)) == target_key)
-                    .unwrap_or(false)
+                && match a.path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                    Some(p) => normalize_path_key(Path::new(p)) == target_key,
+                    None => true,
+                }
         })
         .collect();
 
     if matching_accounts.is_empty() {
         return Ok(ScanOutcome::default());
     }
+
+    let mut null_path_ids: HashSet<String> = matching_accounts
+        .iter()
+        .filter(|a| {
+            a.path
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .is_none()
+        })
+        .map(|a| a.id.clone())
+        .collect();
 
     let mut total_account_count = all_accounts.len();
     let mut known: Vec<KnownIdentity> = matching_accounts
@@ -87,6 +144,7 @@ pub fn scan_codex_home(db: &DbState, base_path: &str) -> Result<ScanOutcome, Str
                 account_id: a.id.clone(),
                 weekly_anchor: a.weekly_anchor,
                 last_seen_unix,
+                codex_account_id: a.codex_account_id.clone(),
             }
         })
         .collect();
@@ -117,6 +175,7 @@ pub fn scan_codex_home(db: &DbState, base_path: &str) -> Result<ScanOutcome, Str
         match read_jsonl_incremental(&file_path, start_offset) {
             Ok((next_offset, parsed)) => {
                 if !parsed.is_empty() {
+                    let session_cid = read_session_creator_account_id(&file_path);
                     let mut batches: Vec<(String, Vec<ParsedRateLimits>)> = Vec::new();
 
                     for rec in parsed {
@@ -132,6 +191,7 @@ pub fn scan_codex_home(db: &DbState, base_path: &str) -> Result<ScanOutcome, Str
                         let decision = route_record(
                             &known,
                             weekly_w,
+                            session_cid.as_deref(),
                             captured_unix,
                             active_id.as_deref(),
                             &ignored_anchors,
@@ -141,18 +201,28 @@ pub fn scan_codex_home(db: &DbState, base_path: &str) -> Result<ScanOutcome, Str
                             RouteDecision::Existing {
                                 account_id,
                                 new_anchor,
+                                bind_codex_account_id,
                             } => {
+                                if null_path_ids.remove(&account_id) {
+                                    db.set_account_path(&account_id, base_path)?;
+                                }
                                 if let Some(k) =
                                     known.iter_mut().find(|k| k.account_id == account_id)
                                 {
                                     if let Some(a) = new_anchor {
                                         k.weekly_anchor = Some(a);
                                     }
+                                    if let Some(ref cid) = bind_codex_account_id {
+                                        k.codex_account_id = Some(cid.clone());
+                                    }
                                     k.last_seen_unix = k.last_seen_unix.max(captured_unix);
                                 }
                                 active_id = Some(account_id.clone());
 
                                 let entry = touched.entry(account_id.clone()).or_default();
+                                if let Some(cid) = bind_codex_account_id {
+                                    entry.codex_account_id = Some(cid);
+                                }
                                 if captured_unix >= entry.last_captured_unix {
                                     entry.last_captured_unix = captured_unix;
                                     entry.last_captured_at =
@@ -174,7 +244,10 @@ pub fn scan_codex_home(db: &DbState, base_path: &str) -> Result<ScanOutcome, Str
 
                                 account_id
                             }
-                            RouteDecision::NewAccount { anchor } => {
+                            RouteDecision::NewAccount {
+                                anchor,
+                                codex_account_id,
+                            } => {
                                 let color =
                                     AUTO_PALETTE[total_account_count % AUTO_PALETTE.len()]
                                         .to_string();
@@ -197,11 +270,13 @@ pub fn scan_codex_home(db: &DbState, base_path: &str) -> Result<ScanOutcome, Str
                                     account_id: new_acc.id.clone(),
                                     weekly_anchor: Some(anchor),
                                     last_seen_unix: captured_unix,
+                                    codex_account_id: codex_account_id.clone(),
                                 });
                                 active_id = Some(new_acc.id.clone());
                                 new_account_ids.push(new_acc.id.clone());
 
                                 let entry = touched.entry(new_acc.id.clone()).or_default();
+                                entry.codex_account_id = codex_account_id;
                                 if captured_unix >= entry.last_captured_unix {
                                     entry.last_captured_unix = captured_unix;
                                     entry.last_captured_at =
@@ -245,6 +320,7 @@ pub fn scan_codex_home(db: &DbState, base_path: &str) -> Result<ScanOutcome, Str
             state.anchor,
             state.plan.clone(),
             state.last_captured_at.clone(),
+            state.codex_account_id.clone(),
         )?;
     }
 
@@ -499,6 +575,7 @@ pub fn spawn_background_watcher(app: AppHandle) {
             let discovered = crate::commands::discover_and_register_codex_accounts(&db)
                 .unwrap_or_default();
             notify_new_accounts(&app, &discovered);
+            let _ = backfill_codex_account_ids(&db);
 
             let settings = db.get_settings().unwrap_or_default();
             if let Ok(accounts) = db.list_accounts() {

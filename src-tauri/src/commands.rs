@@ -250,9 +250,10 @@ pub fn rescan_all(app: AppHandle, db: State<DbState>) -> Result<usize, String> {
     notify_new_accounts(&app, &repaired);
     let discovered = discover_and_register_codex_accounts(&db).unwrap_or_default();
     notify_new_accounts(&app, &discovered);
+    let backfilled = crate::watcher::backfill_codex_account_ids(&db).unwrap_or(0);
     let outcome = scan_all_accounts(&db)?;
     notify_new_accounts(&app, &outcome.new_accounts);
-    if !repaired.is_empty() {
+    if !repaired.is_empty() || backfilled > 0 {
         maybe_export_to_sync_folder(&db);
     }
     let mut count = outcome.inserted;
@@ -406,6 +407,7 @@ pub fn auto_discover_codex_accounts(
     db.set_json_setting::<Vec<IgnoredAnchor>>("ignored_codex_anchors", &Vec::new())?;
     let mut added = db.repair_mixed_accounts().unwrap_or_default();
     added.extend(discover_and_register_codex_accounts(&db)?);
+    let _ = crate::watcher::backfill_codex_account_ids(&db);
     let scan_outcome = scan_all_accounts(&db)?;
     added.extend(scan_outcome.new_accounts);
     if !added.is_empty() || scan_outcome.inserted > 0 {

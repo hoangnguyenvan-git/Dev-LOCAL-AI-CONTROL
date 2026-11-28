@@ -22,6 +22,7 @@ export interface Account {
   planType?: string | null;
   lastSeenAt?: string | null;
   autoLabel?: boolean;
+  codexAccountId?: string | null;
 }
 
 export interface SnapshotRecord {

@@ -16,6 +16,10 @@ pub struct SyncAccountInfo {
     pub color: String,
     #[serde(default)]
     pub weekly_anchor: Option<i64>,
+    #[serde(default)]
+    pub codex_account_id: Option<String>,
+    #[serde(default)]
+    pub auto_label: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -99,6 +103,9 @@ fn compute_sync_key_with_counts(
         if let Some(folder) = folder_basename(account.path.as_deref()) {
             let low = folder.to_lowercase();
             if folder_counts.get(&low).copied().unwrap_or(0) > 1 {
+                if let Some(ref cid) = account.codex_account_id {
+                    return format!("codex:id:{cid}");
+                }
                 return format!("codex:{low}:{}", normalize_label(&account.label));
             }
             return format!("codex:{low}");
@@ -113,6 +120,49 @@ fn has_anchor_conflict(local: Option<i64>, remote: Option<i64>, now_unix: i64) -
             (la - ra).abs() > ANCHOR_TOLERANCE_SECS
         }
         _ => false,
+    }
+}
+
+fn has_codex_id_conflict(local: Option<&str>, remote: Option<&str>) -> bool {
+    match (local, remote) {
+        (Some(l), Some(r)) => l != r,
+        _ => false,
+    }
+}
+
+fn apply_matched_updates(
+    db: &DbState,
+    local_accounts: &mut [Account],
+    idx: usize,
+    remote_acc: &SyncAccountInfo,
+) {
+    if local_accounts[idx].codex_account_id.is_none() {
+        if let Some(ref cid) = remote_acc.codex_account_id {
+            let taken = local_accounts
+                .iter()
+                .enumerate()
+                .any(|(i, a)| i != idx && a.codex_account_id.as_deref() == Some(cid.as_str()));
+            if !taken {
+                let _ = db.set_account_identity(
+                    &local_accounts[idx].id,
+                    None,
+                    None,
+                    None,
+                    Some(cid.clone()),
+                );
+                local_accounts[idx].codex_account_id = Some(cid.clone());
+            }
+        }
+    }
+
+    if local_accounts[idx].auto_label
+        && !remote_acc.auto_label
+        && !remote_acc.label.trim().is_empty()
+    {
+        let _ = db.set_label(&local_accounts[idx].id, &remote_acc.label);
+        let _ = db.set_auto_label(&local_accounts[idx].id, false);
+        local_accounts[idx].label = remote_acc.label.clone();
+        local_accounts[idx].auto_label = false;
     }
 }
 
@@ -146,6 +196,8 @@ pub fn build_bundle(db: &DbState, include_synced: bool) -> Result<SyncBundle, St
             folder_name: folder_basename(acc.path.as_deref()),
             color: acc.color.clone(),
             weekly_anchor: acc.weekly_anchor,
+            codex_account_id: acc.codex_account_id.clone(),
+            auto_label: acc.auto_label,
         });
     }
 
@@ -235,42 +287,79 @@ pub fn import_bundle(
             continue;
         }
 
-        // 1. Prefer matching unexpired codex weekly_anchor across machines (even if labels/folders differ)
+        // 1. Match by permanent codex_account_id first (works across weekly rollovers and different machines)
+        let mut matched_idx: Option<usize> = None;
         if remote_acc.provider == "codex" {
+            if let Some(ref rcid) = remote_acc.codex_account_id {
+                matched_idx = local_accounts.iter().position(|acc| {
+                    acc.provider == "codex"
+                        && acc.codex_account_id.as_deref() == Some(rcid.as_str())
+                });
+            }
+        }
+
+        // 2. Match by unexpired codex weekly_anchor across machines (when codex_account_id does not conflict)
+        if matched_idx.is_none() && remote_acc.provider == "codex" {
             if let Some(ra) = remote_acc.weekly_anchor.filter(|&a| a > now_unix) {
-                if let Some(matched) = local_accounts.iter().find(|acc| {
+                matched_idx = local_accounts.iter().position(|acc| {
                     acc.provider == "codex"
                         && acc
                             .weekly_anchor
                             .map(|la| (la - ra).abs() <= ANCHOR_TOLERANCE_SECS)
                             .unwrap_or(false)
-                }) {
-                    remote_to_local_id.insert(remote_acc.sync_key.clone(), matched.id.clone());
-                    continue;
+                        && !has_codex_id_conflict(
+                            acc.codex_account_id.as_deref(),
+                            remote_acc.codex_account_id.as_deref(),
+                        )
+                });
+            }
+        }
+
+        // 3. Match by sync_key if there is no conflicting codex_account_id or unexpired weekly_anchor
+        if matched_idx.is_none() {
+            if let Some(&idx) = by_sync_key.get(&remote_acc.sync_key) {
+                let local_acc = &local_accounts[idx];
+                if !has_codex_id_conflict(
+                    local_acc.codex_account_id.as_deref(),
+                    remote_acc.codex_account_id.as_deref(),
+                ) && !has_anchor_conflict(
+                    local_acc.weekly_anchor,
+                    remote_acc.weekly_anchor,
+                    now_unix,
+                ) {
+                    matched_idx = Some(idx);
                 }
             }
         }
 
-        // 2. Match by sync_key if there is no conflicting unexpired weekly_anchor
-        if let Some(&idx) = by_sync_key.get(&remote_acc.sync_key) {
-            let local_acc = &local_accounts[idx];
-            if !has_anchor_conflict(local_acc.weekly_anchor, remote_acc.weekly_anchor, now_unix) {
-                remote_to_local_id.insert(remote_acc.sync_key.clone(), local_acc.id.clone());
-                continue;
-            }
-        }
-
-        // 3. Match by (provider, normalized label) if there is no conflicting unexpired weekly_anchor
+        // 4. Match by (provider, normalized label) if there is no conflict
         let label_key = (
             remote_acc.provider.clone(),
             normalize_label(&remote_acc.label),
         );
-        if let Some(&idx) = by_provider_label.get(&label_key) {
-            let local_acc = &local_accounts[idx];
-            if !has_anchor_conflict(local_acc.weekly_anchor, remote_acc.weekly_anchor, now_unix) {
-                remote_to_local_id.insert(remote_acc.sync_key.clone(), local_acc.id.clone());
-                continue;
+        if matched_idx.is_none() {
+            if let Some(&idx) = by_provider_label.get(&label_key) {
+                let local_acc = &local_accounts[idx];
+                if !has_codex_id_conflict(
+                    local_acc.codex_account_id.as_deref(),
+                    remote_acc.codex_account_id.as_deref(),
+                ) && !has_anchor_conflict(
+                    local_acc.weekly_anchor,
+                    remote_acc.weekly_anchor,
+                    now_unix,
+                ) {
+                    matched_idx = Some(idx);
+                }
             }
+        }
+
+        if let Some(idx) = matched_idx {
+            apply_matched_updates(db, &mut local_accounts, idx, remote_acc);
+            remote_to_local_id.insert(
+                remote_acc.sync_key.clone(),
+                local_accounts[idx].id.clone(),
+            );
+            continue;
         }
 
         let provider = if remote_acc.provider == "antigravity" {
@@ -290,9 +379,25 @@ pub fn import_bundle(
             None,
             remote_acc.color.clone(),
         )?;
-        if remote_acc.weekly_anchor.is_some() {
-            let _ = db.set_account_identity(&created.id, remote_acc.weekly_anchor, None, None);
+        let cid_to_set = remote_acc.codex_account_id.clone().filter(|cid| {
+            !local_accounts
+                .iter()
+                .any(|a| a.codex_account_id.as_deref() == Some(cid.as_str()))
+        });
+        if remote_acc.weekly_anchor.is_some() || cid_to_set.is_some() {
+            let _ = db.set_account_identity(
+                &created.id,
+                remote_acc.weekly_anchor,
+                None,
+                None,
+                cid_to_set.clone(),
+            );
             created.weekly_anchor = remote_acc.weekly_anchor;
+            created.codex_account_id = cid_to_set;
+        }
+        if remote_acc.auto_label {
+            let _ = db.set_auto_label(&created.id, true);
+            created.auto_label = true;
         }
         let new_idx = local_accounts.len();
         remote_to_local_id.insert(remote_acc.sync_key.clone(), created.id.clone());
@@ -591,7 +696,7 @@ mod tests {
                 "#6366F1".to_string(),
             )
             .unwrap();
-        db_a.set_account_identity(&acc_a1.id, Some(anchor_1), Some("plus".to_string()), None)
+        db_a.set_account_identity(&acc_a1.id, Some(anchor_1), Some("plus".to_string()), None, None)
             .unwrap();
 
         let acc_a2 = db_a
@@ -603,7 +708,7 @@ mod tests {
                 "#0EA5E9".to_string(),
             )
             .unwrap();
-        db_a.set_account_identity(&acc_a2.id, Some(anchor_2), Some("plus".to_string()), None)
+        db_a.set_account_identity(&acc_a2.id, Some(anchor_2), Some("plus".to_string()), None, None)
             .unwrap();
 
         db_a.insert_parsed_snapshots(
@@ -647,7 +752,7 @@ mod tests {
                 "#6366F1".to_string(),
             )
             .unwrap();
-        db_b.set_account_identity(&acc_b1.id, Some(anchor_1), Some("plus".to_string()), None)
+        db_b.set_account_identity(&acc_b1.id, Some(anchor_1), Some("plus".to_string()), None, None)
             .unwrap();
 
         export_to_folder(&db_a, &sync_dir).unwrap();
@@ -672,5 +777,188 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir_a);
         let _ = std::fs::remove_dir_all(dir_b);
         let _ = std::fs::remove_dir_all(sync_dir);
+    }
+
+    #[test]
+    fn syncs_by_codex_account_id_across_rollover_and_propagates_custom_label() {
+        let dir_a = temp_dir("cid_sync_a");
+        let dir_b = temp_dir("cid_sync_b");
+        let sync_dir = temp_dir("cid_sync_shared");
+
+        let db_a = DbState::open(&dir_a.join("a.db")).unwrap();
+        let db_b = DbState::open(&dir_b.join("b.db")).unwrap();
+
+        let now = Utc::now().timestamp();
+        let old_anchor = now - 3600; // expired on PC B
+        let new_anchor = now + 550_000; // rolled over to next week on PC A
+        let now_iso = Utc::now().to_rfc3339();
+
+        let acc_a = db_a
+            .add_account(
+                "gamerjaquely.n@gmail.com".to_string(),
+                "codex".to_string(),
+                "codex_home".to_string(),
+                Some(r"C:\Users\Home\.codex".to_string()),
+                "#0EA5E9".to_string(),
+            )
+            .unwrap();
+        db_a.set_account_identity(
+            &acc_a.id,
+            Some(new_anchor),
+            Some("plus".to_string()),
+            None,
+            Some("cid-gamma".to_string()),
+        )
+        .unwrap();
+        db_a.insert_parsed_snapshots(
+            &acc_a.id,
+            "r1.jsonl",
+            &[ParsedRateLimits {
+                captured_at: now_iso,
+                plan_type: Some("plus".to_string()),
+                windows: vec![ParsedRateWindow {
+                    window: "weekly".to_string(),
+                    used_percent: 18.0,
+                    window_minutes: Some(10080),
+                    resets_at: new_anchor,
+                }],
+            }],
+        )
+        .unwrap();
+
+        // PC B still has an auto-labeled card from last week with the same codex_account_id
+        let acc_b = db_b
+            .add_account(
+                "Codex PLUS #2 · reset T6 11:26".to_string(),
+                "codex".to_string(),
+                "codex_home".to_string(),
+                Some(r"D:\Office\.codex".to_string()),
+                "#0EA5E9".to_string(),
+            )
+            .unwrap();
+        db_b.set_auto_label(&acc_b.id, true).unwrap();
+        db_b.set_account_identity(
+            &acc_b.id,
+            Some(old_anchor),
+            Some("plus".to_string()),
+            None,
+            Some("cid-gamma".to_string()),
+        )
+        .unwrap();
+
+        export_to_folder(&db_a, &sync_dir).unwrap();
+        let res = sync_with_folder(&db_b, &sync_dir).unwrap();
+        assert_eq!(res.imported_accounts, 0);
+        assert_eq!(res.imported_snapshots, 1);
+
+        let statuses_b = db_b.get_latest_statuses().unwrap();
+        assert_eq!(statuses_b.len(), 1);
+        assert_eq!(statuses_b[0].account.label, "gamerjaquely.n@gmail.com");
+        assert!(!statuses_b[0].account.auto_label);
+        assert_eq!(statuses_b[0].window_weekly.as_ref().unwrap().used_percent, 18.0);
+
+        let _ = std::fs::remove_dir_all(dir_a);
+        let _ = std::fs::remove_dir_all(dir_b);
+        let _ = std::fs::remove_dir_all(sync_dir);
+    }
+
+    #[test]
+    fn synced_account_with_null_path_binds_to_local_codex_home_without_duplicate() {
+        let dir_home = temp_dir("pc_home");
+        let dir_office = temp_dir("pc_office");
+        let sync_dir = temp_dir("null_path_sync");
+        let office_codex = temp_dir("office_codex_home");
+        let sessions_sub = office_codex.join("sessions").join("2026").join("11").join("28");
+        std::fs::create_dir_all(&sessions_sub).unwrap();
+
+        let db_home = DbState::open(&dir_home.join("home.db")).unwrap();
+        let db_office = DbState::open(&dir_office.join("office.db")).unwrap();
+
+        let now = Utc::now().timestamp();
+        let anchor = now + 500_000;
+        let now_iso = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
+
+        let acc_home = db_home
+            .add_account(
+                "gamerjaquely.n@gmail.com".to_string(),
+                "codex".to_string(),
+                "codex_home".to_string(),
+                Some(r"C:\Users\Home\.codex".to_string()),
+                "#0EA5E9".to_string(),
+            )
+            .unwrap();
+        db_home
+            .set_account_identity(
+                &acc_home.id,
+                Some(anchor),
+                Some("plus".to_string()),
+                None,
+                Some("cid-office-test".to_string()),
+            )
+            .unwrap();
+        db_home
+            .insert_parsed_snapshots(
+                &acc_home.id,
+                "home.jsonl",
+                &[ParsedRateLimits {
+                    captured_at: now_iso.clone(),
+                    plan_type: Some("plus".to_string()),
+                    windows: vec![ParsedRateWindow {
+                        window: "weekly".to_string(),
+                        used_percent: 5.0,
+                        window_minutes: Some(10080),
+                        resets_at: anchor,
+                    }],
+                }],
+            )
+            .unwrap();
+
+        export_to_folder(&db_home, &sync_dir).unwrap();
+        let sync_res = sync_with_folder(&db_office, &sync_dir).unwrap();
+        assert_eq!(sync_res.imported_accounts, 1);
+        assert!(db_office.list_accounts().unwrap()[0].path.is_none());
+
+        // Now simulate user logging into that same account on Office PC and generating a local session JSONL
+        let session_file = sessions_sub.join("rollout-test.jsonl");
+        let line1 = serde_json::json!({
+            "timestamp": now_iso,
+            "type": "session_meta",
+            "payload": { "creator_account_id": "cid-office-test" }
+        });
+        let later_iso = (Utc::now() + ChronoDuration::seconds(10))
+            .to_rfc3339_opts(SecondsFormat::Millis, true);
+        let line2 = serde_json::json!({
+            "timestamp": later_iso,
+            "payload": {
+                "type": "token_count",
+                "rate_limits": {
+                    "primary": { "used_percent": 15.0, "window_minutes": 300, "resets_at": now + 18000 },
+                    "secondary": { "used_percent": 9.0, "window_minutes": 10080, "resets_at": anchor },
+                    "plan_type": "plus"
+                }
+            }
+        });
+        std::fs::write(&session_file, format!("{line1}\n{line2}\n")).unwrap();
+
+        let outcome = crate::watcher::scan_codex_home(
+            &db_office,
+            &office_codex.to_string_lossy(),
+        )
+        .unwrap();
+        assert!(outcome.new_accounts.is_empty());
+        assert_eq!(outcome.inserted, 2);
+
+        let office_accounts = db_office.list_accounts().unwrap();
+        assert_eq!(office_accounts.len(), 1);
+        assert_eq!(office_accounts[0].label, "gamerjaquely.n@gmail.com");
+        assert_eq!(
+            office_accounts[0].path.as_deref(),
+            Some(office_codex.to_string_lossy().as_ref())
+        );
+
+        let _ = std::fs::remove_dir_all(dir_home);
+        let _ = std::fs::remove_dir_all(dir_office);
+        let _ = std::fs::remove_dir_all(sync_dir);
+        let _ = std::fs::remove_dir_all(office_codex);
     }
 }
