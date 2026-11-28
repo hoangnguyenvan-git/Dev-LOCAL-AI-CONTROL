@@ -386,9 +386,16 @@ export function App() {
                     </span>
                   </div>
                 ) : (
-                  <p className="text-xs text-slate-600 dark:text-slate-300">
-                    Bấm để tự động tải, cài đặt và khởi động lại Quota Pulse.
-                  </p>
+                  <>
+                    <p className="text-xs text-slate-600 dark:text-slate-300">
+                      Bấm để tự động tải, cài đặt và khởi động lại Quota Pulse.
+                    </p>
+                    {updater.availableUpdate.body?.trim() && (
+                      <div className="mt-1.5 max-h-24 overflow-y-auto whitespace-pre-line rounded-xl border border-indigo-200/70 bg-white/70 px-3 py-2 text-xs leading-relaxed text-slate-700 dark:border-indigo-500/25 dark:bg-slate-900/60 dark:text-slate-200">
+                        {updater.availableUpdate.body.trim()}
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
 

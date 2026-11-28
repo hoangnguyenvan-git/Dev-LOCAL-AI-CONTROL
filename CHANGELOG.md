@@ -1,0 +1,48 @@
+# Nhật ký thay đổi (Changelog)
+
+Tất cả các thay đổi quan trọng của **Quota Pulse (`ai-quota-monitor`)** được ghi lại tại đây.
+
+## [0.1.4] - 2026-11-28
+
+### Tính năng mới
+- **Định danh tài khoản vĩnh viễn bằng `creator_account_id`:** Đọc chỉ-đọc `session_meta.payload.creator_account_id` từ log phiên Codex (tuyệt đối không chạm `auth.json`), giúp nhận diện chính xác từng tài khoản kể cả khi sang chu kỳ tuần mới hoặc trùng giờ reset.
+- **Tự liên kết thẻ đồng bộ sang máy thứ 2:** Thẻ được đồng bộ qua thư mục chung (`path = None`) nay tự động khớp và gắn với thư mục `.codex` nội bộ khi bạn đăng nhập tài khoản đó trên máy công ty/máy nhà, không còn tạo thẻ trùng.
+- **Đồng bộ tên tài khoản 2 chiều:** Tên gợi nhớ bạn tự đặt (ví dụ email) được tự động truyền sang các thẻ mang tên tự động ở máy kia.
+
+### Cải tiến
+- **Chống bẫy thread cũ mở lại:** Nếu mở lại một cuộc hội thoại cũ bằng tài khoản khác, bộ định tuyến ưu tiên `weekly_anchor` chưa hết hạn của tài khoản đang hoạt động để không gán nhầm vào `creator_account_id` gốc của file log.
+- **Tối ưu dung lượng build local:** Tắt debug symbols mặc định trong `[profile.dev]` để tránh phình thư mục `src-tauri/target/debug` khi chạy test.
+
+### Sửa lỗi
+- **Sửa lỗi lệch ±1 giây `resets_at` jitter:** Chuẩn hóa thứ tự truy vấn snapshot mới nhất theo khung 15 phút trước `captured_at` để bản ghi cũ hơn (+1s jitter) không đè mất số liệu mới nhất.
+- **Sửa lỗi backfill & tự tách thẻ nâng cấp:** Tự động điền `weekly_anchor` cho DB cũ còn `NULL` và tách sạch các tài khoản bị gộp nhầm trước đó.
+- **Sửa toàn diện Dark Mode:** Khắc phục triệt để lỗi combobox (`<select>` / `<option>`), ô nhập liệu bị nền trắng khi focus, icon `datetime-local`, hiệu ứng hover và độ tương phản trục biểu đồ.
+
+## [0.1.3] - 2026-11-27
+
+### Tính năng mới
+- **Chế độ Tối (Dark Mode):** Nút chuyển Sáng/Tối tức thì trên thanh điều hướng, lưu trạng thái cục bộ và đồng bộ toàn bộ thẻ, modal, biểu đồ.
+- **Đồng bộ Snapshot 2 máy (Offline):** Chia sẻ tiến độ quota 10 ngày gần nhất qua thư mục OneDrive / Google Drive / Syncthing (mỗi máy ghi riêng `quota_pulse_node_*.json`, hỗ trợ xuất/nhập file `.json` lẻ).
+- **Tách riêng lịch Reset 5 giờ & Tuần:** Panel bên phải hiển thị tách biệt chu kỳ 5h và chu kỳ Tuần, sắp xếp theo tài khoản sắp reset gần nhất.
+
+### Cải tiến
+- **Auto-Router thông minh:** Tự động phân luồng snapshot và tách thẻ mới khi phát hiện đổi tài khoản trong cùng `CODEX_HOME`, nhớ danh sách thư mục/mốc reset đã xóa.
+
+## [0.1.2] - 2026-11-27
+
+### Tính năng mới
+- **Tự động cập nhật 1-click (Auto-Updater):** Kiểm tra bản phát hành mới từ GitHub Releases, hiển thị thanh tiến trình tải và tự khởi động lại ứng dụng sau khi cài đặt.
+- **GitHub Actions CI/CD:** Tự động build, kiểm thử và đóng gói bộ cài Windows `.exe` / `.msi` kèm chữ ký cập nhật khi đẩy tag `v*`.
+
+## [0.1.1] - 2026-11-27
+
+### Tính năng mới
+- **Tự động tìm thư mục `.codex*`:** Tự động quét và đăng ký các thư mục `CODEX_HOME` có sẵn trên máy ngay khi khởi động hoặc khi bấm nút **Tự động tìm Codex**.
+- **Nhãn tự động thông minh:** Tự tạo tên nhận diện kèm gói (`PLUS` / `PRO`) và giờ reset tuần địa phương.
+- **Thanh quota chuyển động (Animated Quota Bars):** Hiển thị nhịp sử dụng so với phần trăm thời gian chu kỳ đã trôi qua.
+
+## [0.1.0] - 2026-11-26
+
+### Tính năng mới
+- **Khởi tạo Quota Pulse (Tauri v2 + React + SQLite):** Theo dõi cửa sổ 5 giờ & cửa sổ tuần cho nhiều tài khoản Codex (đọc tail JSONL theo byte offset) và Antigravity (nhập thủ công).
+- **Dashboard Bento & Biểu đồ lịch sử:** Gợi ý tài khoản còn dư quota nhiều nhất, vòng đo % còn lại/đã dùng, biểu đồ xu hướng Recharts, thông báo hệ thống (OS Notifications) và khay hệ thống (System Tray).
