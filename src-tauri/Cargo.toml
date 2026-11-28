@@ -26,6 +26,9 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4"] }
 
+[profile.dev]
+debug = 0
+
 [profile.release]
 codegen-units = 1
 lto = true
