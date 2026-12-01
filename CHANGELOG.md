@@ -2,6 +2,15 @@
 
 Tất cả các thay đổi quan trọng của **Quota Pulse (`ai-quota-monitor`)** được ghi lại tại đây.
 
+## [0.1.5] - 2026-12-01
+
+### Tính năng mới
+- **Tự động gộp thẻ trùng (`merge_orphan_auto_accounts`):** Khi khởi động, quét nền hoặc bấm **Quét lại**, ứng dụng tự phát hiện các thẻ tạm bị tách nhầm (`auto_label = true`, `codex_account_id = null`) và gộp toàn bộ snapshot + lịch sử về đúng tài khoản sở hữu `codex_account_id` (chỉ gộp khi mốc tuần của tài khoản gốc chưa có, đã hết hạn hoặc trùng khớp).
+- **Hiển thị ghi chú cập nhật trong app & tự động hóa Release Notes:** Banner cập nhật trong app hiển thị trực tiếp nội dung thay đổi của bản mới; GitHub Actions tự trích xuất ghi chú từng phiên bản từ `CHANGELOG.md` vào mô tả Release và `latest.json`.
+
+### Sửa lỗi
+- **Sửa lỗi rollover khi mở/fork lại thread cũ:** Khi mở lại thread của một tài khoản đang còn hạn mốc tuần ngay lúc một tài khoản khác vừa sang chu kỳ tuần mới, bộ định tuyến loại bỏ `creator_account_id` của thread cũ khỏi các bước fallback để rollover đúng về tài khoản đã hết hạn thay vì tạo thẻ trùng.
+
 ## [0.1.4] - 2026-11-28
 
 ### Tính năng mới
