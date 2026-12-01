@@ -148,7 +148,8 @@ pub fn route_record(
     }
 
     // 3. Match by permanent codex_account_id (unless its current weekly_anchor is unexpired & distinct,
-    // which indicates a resumed thread under a different logged-in account)
+    // which indicates a resumed/forked thread under a different logged-in account)
+    let mut effective_cid = session_codex_account_id;
     if let Some(cid) = session_codex_account_id {
         if let Some(k) = known
             .iter()
@@ -168,6 +169,8 @@ pub fn route_record(
                     bind_codex_account_id: None,
                 };
             }
+            // Thread creator belongs to another active unexpired account -> ignore creator ID for fallback steps
+            effective_cid = None;
         }
     }
 
@@ -176,15 +179,16 @@ pub fn route_record(
         .iter()
         .filter(|k| {
             k.weekly_anchor.is_none()
-                && (k.codex_account_id.is_none()
-                    || k.codex_account_id.as_deref() == session_codex_account_id)
+                && (effective_cid.is_none()
+                    || k.codex_account_id.is_none()
+                    || k.codex_account_id.as_deref() == effective_cid)
         })
         .collect();
     if let Some(account_id) = pick_preferred(&unanchored, active_id) {
         let bind_codex_account_id = unanchored
             .iter()
             .find(|k| k.account_id == account_id)
-            .and_then(|chosen| compute_bind_cid(known, chosen, session_codex_account_id));
+            .and_then(|chosen| compute_bind_cid(known, chosen, effective_cid));
         return RouteDecision::Existing {
             account_id,
             new_anchor: Some(w),
@@ -199,15 +203,16 @@ pub fn route_record(
             k.weekly_anchor
                 .map(|a| a + ANCHOR_TOLERANCE_SECS <= captured_unix && w > a)
                 .unwrap_or(false)
-                && (k.codex_account_id.is_none()
-                    || k.codex_account_id.as_deref() == session_codex_account_id)
+                && (effective_cid.is_none()
+                    || k.codex_account_id.is_none()
+                    || k.codex_account_id.as_deref() == effective_cid)
         })
         .collect();
     if let Some(account_id) = pick_preferred(&rolled_over, active_id) {
         let bind_codex_account_id = rolled_over
             .iter()
             .find(|k| k.account_id == account_id)
-            .and_then(|chosen| compute_bind_cid(known, chosen, session_codex_account_id));
+            .and_then(|chosen| compute_bind_cid(known, chosen, effective_cid));
         return RouteDecision::Existing {
             account_id,
             new_anchor: Some(w),
@@ -224,7 +229,7 @@ pub fn route_record(
     }
 
     // 7. Distinct unexpired weekly anchor -> split into a new account card
-    let codex_account_id = session_codex_account_id
+    let codex_account_id = effective_cid
         .filter(|cid| !cid_owned_by_any(known, cid))
         .map(str::to_string);
     RouteDecision::NewAccount {
@@ -474,6 +479,32 @@ mod tests {
             RouteDecision::Existing {
                 account_id: "acc-1".to_string(),
                 new_anchor: Some(2_000_100),
+                bind_codex_account_id: None,
+            }
+        );
+    }
+
+    #[test]
+    fn resumed_thread_during_other_accounts_rollover_routes_to_expired_account() {
+        let known = vec![
+            id_cid("acc-active", Some(2_500_000), 1_990_000, "cid-active"),
+            id_cid("acc-expired", Some(1_900_000), 1_800_000, "cid-expired"),
+        ];
+        // Incoming record at captured_unix = 2_000_000 comes from a thread forked from acc-active,
+        // while acc-expired has rolled over to 2_600_000 -> must route to acc-expired without stealing cid-active.
+        let d = route_record(
+            &known,
+            Some(2_600_000),
+            Some("cid-active"),
+            2_000_000,
+            Some("acc-active"),
+            &[],
+        );
+        assert_eq!(
+            d,
+            RouteDecision::Existing {
+                account_id: "acc-expired".to_string(),
+                new_anchor: Some(2_600_000),
                 bind_codex_account_id: None,
             }
         );

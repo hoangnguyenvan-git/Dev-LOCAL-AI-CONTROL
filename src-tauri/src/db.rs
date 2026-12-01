@@ -468,6 +468,84 @@ impl DbState {
         Ok(())
     }
 
+    pub fn merge_account_into(&self, source_id: &str, target_id: &str) -> Result<(), String> {
+        if source_id == target_id {
+            return Ok(());
+        }
+        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+
+        let source_info: Option<(Option<i64>, Option<String>, Option<String>)> = tx
+            .query_row(
+                "SELECT weekly_anchor, plan_type, last_seen_at FROM accounts WHERE id = ?1",
+                params![source_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+
+        let Some((src_anchor, src_plan, src_last_seen)) = source_info else {
+            return Ok(());
+        };
+
+        let target_anchor: Option<i64> = tx
+            .query_row(
+                "SELECT weekly_anchor FROM accounts WHERE id = ?1",
+                params![target_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .flatten();
+
+        tx.execute(
+            "UPDATE OR IGNORE snapshots SET account_id = ?1 WHERE account_id = ?2",
+            params![target_id, source_id],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.execute(
+            "DELETE FROM snapshots WHERE account_id = ?1",
+            params![source_id],
+        )
+        .map_err(|e| e.to_string())?;
+
+        tx.execute(
+            "UPDATE OR IGNORE alert_history SET account_id = ?1 WHERE account_id = ?2",
+            params![target_id, source_id],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.execute(
+            "DELETE FROM alert_history WHERE account_id = ?1",
+            params![source_id],
+        )
+        .map_err(|e| e.to_string())?;
+
+        let next_anchor = match (src_anchor, target_anchor) {
+            (Some(sa), Some(ta)) if sa > ta => Some(sa),
+            (Some(sa), None) => Some(sa),
+            _ => None,
+        };
+
+        tx.execute(
+            "UPDATE accounts
+             SET weekly_anchor = COALESCE(?1, weekly_anchor),
+                 plan_type = COALESCE(?2, plan_type),
+                 last_seen_at = CASE
+                     WHEN ?3 IS NOT NULL AND (last_seen_at IS NULL OR last_seen_at < ?3) THEN ?3
+                     ELSE last_seen_at
+                 END
+             WHERE id = ?4",
+            params![next_anchor, src_plan, src_last_seen, target_id],
+        )
+        .map_err(|e| e.to_string())?;
+
+        tx.execute("DELETE FROM accounts WHERE id = ?1", params![source_id])
+            .map_err(|e| e.to_string())?;
+
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
     pub fn get_file_offset(&self, file_path: &str) -> Result<u64, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let offset: Option<i64> = conn
