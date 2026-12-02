@@ -2,6 +2,13 @@
 
 Tất cả các thay đổi quan trọng của **Quota Pulse (`ai-quota-monitor`)** được ghi lại tại đây.
 
+## [0.1.6] - 2026-12-02
+
+### Sửa lỗi & Cải tiến
+- **Xử lý reset quota global ngoài lịch:** Phân biệt phiên Codex mới tạo không fork (`session_meta` timestamp gần thời điểm ghi nhận và không có `history_base`/`forked_from_id`) với thread resume/fork cũ. Khi OpenAI reset chu kỳ tuần sớm ngoài lịch, snapshot mới cập nhật thẳng `weekly_anchor` cho đúng tài khoản sở hữu `codex_account_id` thay vì tách thẻ không tên mới.
+- **Tự động gộp thẻ orphan sau reset global (`merge_orphan_auto_accounts`):** Mở rộng điều kiện tự gộp để nhận diện thẻ tạm (`auto_label = true`, `codex_account_id = null`) có phiên mới không fork thuộc tài khoản gốc và `weekly_anchor` tiến lên, đồng thời chạy tự gộp ngay sau bước quét snapshot mới.
+- **Đồng bộ 2 máy khi đổi mốc tuần:** Khi hai máy khớp tài khoản theo `codex_account_id` (hoặc khóa đồng bộ), tự động nâng `weekly_anchor` theo mốc mới lớn hơn từ máy kia.
+
 ## [0.1.5] - 2026-12-01
 
 ### Tính năng mới
