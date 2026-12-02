@@ -110,10 +110,6 @@ pub fn merge_orphan_auto_accounts(db: &DbState) -> Result<usize, String> {
         }
     }
 
-    if cid_owners.is_empty() {
-        return Ok(0);
-    }
-
     let mut merged = 0usize;
     for orphan in &accounts {
         if orphan.provider != "codex"
@@ -121,6 +117,33 @@ pub fn merge_orphan_auto_accounts(db: &DbState) -> Result<usize, String> {
             || !orphan.auto_label
             || orphan.codex_account_id.is_some()
         {
+            continue;
+        }
+
+        // First, if this orphan's weekly_anchor uniquely matches a real Codex owner (e.g. synced from a peer
+        // after an early global reset updated the owner's anchor), merge it directly even without local JSONL logs.
+        if let Some(ora) = orphan.weekly_anchor {
+            let matching_owners: Vec<&Account> = accounts
+                .iter()
+                .filter(|acc| {
+                    acc.id != orphan.id
+                        && acc.provider == "codex"
+                        && acc.source == "codex_home"
+                        && (!acc.auto_label || acc.codex_account_id.is_some())
+                        && acc
+                            .weekly_anchor
+                            .map(|oa| (oa - ora).abs() <= ANCHOR_TOLERANCE_SECS)
+                            .unwrap_or(false)
+                })
+                .collect();
+            if matching_owners.len() == 1 {
+                db.merge_account_into(&orphan.id, &matching_owners[0].id)?;
+                merged += 1;
+                continue;
+            }
+        }
+
+        if cid_owners.is_empty() {
             continue;
         }
         let Ok(files) = db.list_distinct_source_files_for_account(&orphan.id, 25) else {
@@ -689,6 +712,7 @@ pub fn spawn_background_watcher(app: AppHandle) {
                 0
             };
             let mut synced_imports = 0usize;
+            let mut post_sync_merged = 0usize;
             if let Some(dir) = settings
                 .sync_folder_path
                 .as_deref()
@@ -697,6 +721,9 @@ pub fn spawn_background_watcher(app: AppHandle) {
             {
                 if let Ok(res) = sync::sync_with_folder(&db, Path::new(dir)) {
                     synced_imports = res.imported_snapshots + res.imported_accounts;
+                    if synced_imports > 0 {
+                        post_sync_merged = merge_orphan_auto_accounts(&db).unwrap_or(0);
+                    }
                 }
             }
             evaluate_alerts_and_tray(&app, &db);
@@ -704,6 +731,7 @@ pub fn spawn_background_watcher(app: AppHandle) {
                 || synced_imports > 0
                 || startup_merged > 0
                 || post_scan_merged > 0
+                || post_sync_merged > 0
                 || !discovered.is_empty()
                 || !outcome.new_accounts.is_empty()
             {
@@ -775,6 +803,7 @@ pub fn spawn_background_watcher(app: AppHandle) {
             };
 
             let mut imported = 0usize;
+            let mut post_sync_merged = 0usize;
             if let Some(dir) = latest_settings
                 .sync_folder_path
                 .as_deref()
@@ -782,12 +811,16 @@ pub fn spawn_background_watcher(app: AppHandle) {
                 .filter(|s| !s.is_empty())
             {
                 let sync_path = Path::new(dir);
-                if let Ok((snaps, _, _)) = sync::import_from_folder(&db, sync_path) {
+                if let Ok((snaps, imp_accs, _)) = sync::import_from_folder(&db, sync_path) {
                     imported = snaps;
+                    if snaps > 0 || imp_accs > 0 {
+                        post_sync_merged = merge_orphan_auto_accounts(&db).unwrap_or(0);
+                    }
                 }
                 if outcome.inserted > 0
                     || merged > 0
                     || post_scan_merged > 0
+                    || post_sync_merged > 0
                     || !discovered.is_empty()
                     || !outcome.new_accounts.is_empty()
                 {
@@ -801,6 +834,7 @@ pub fn spawn_background_watcher(app: AppHandle) {
                 || imported > 0
                 || merged > 0
                 || post_scan_merged > 0
+                || post_sync_merged > 0
                 || got_fs_event
                 || !discovered.is_empty()
                 || !outcome.new_accounts.is_empty()
@@ -1071,6 +1105,73 @@ mod tests {
         assert_eq!(statuses.len(), 1);
         assert_eq!(statuses[0].account.id, owner.id);
         assert_eq!(statuses[0].account.weekly_anchor, Some(new_anchor));
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn merges_synced_orphan_auto_account_matching_unique_owner_anchor() {
+        let dir = temp_dir("merge_synced_orphan");
+        let db = DbState::open(&dir.join("test.db")).unwrap();
+        let now = Utc::now().timestamp();
+        let new_anchor = now + 604_800;
+
+        let owner = db
+            .add_account(
+                "dathoangbrobim1504@gmail.com".to_string(),
+                "codex".to_string(),
+                "codex_home".to_string(),
+                Some(r"C:\Users\office\.codex".to_string()),
+                "#8B5CF6".to_string(),
+            )
+            .unwrap();
+        db.set_account_identity(
+            &owner.id,
+            Some(new_anchor),
+            Some("plus".to_string()),
+            None,
+            Some("cid-dathoang".to_string()),
+        )
+        .unwrap();
+
+        let orphan = db
+            .add_account(
+                "Codex PLUS #5 · reset T4 14:19".to_string(),
+                "codex".to_string(),
+                "codex_home".to_string(),
+                Some(r"C:\Users\office\.codex".to_string()),
+                "#10B981".to_string(),
+            )
+            .unwrap();
+        db.set_auto_label(&orphan.id, true).unwrap();
+        db.set_account_identity(
+            &orphan.id,
+            Some(new_anchor + 10),
+            Some("plus".to_string()),
+            None,
+            None,
+        )
+        .unwrap();
+
+        let snap_ts = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
+        db.insert_synced_snapshot(
+            &orphan.id,
+            &snap_ts,
+            "weekly",
+            12.0,
+            new_anchor + 10,
+            Some("plus"),
+            "sync:NGUYENHOANG",
+        )
+        .unwrap();
+
+        let merged = merge_orphan_auto_accounts(&db).unwrap();
+        assert_eq!(merged, 1);
+
+        let statuses = db.get_latest_statuses().unwrap();
+        assert_eq!(statuses.len(), 1);
+        assert_eq!(statuses[0].account.id, owner.id);
+        assert_eq!(statuses[0].window_weekly.as_ref().unwrap().used_percent, 12.0);
 
         let _ = std::fs::remove_dir_all(dir);
     }

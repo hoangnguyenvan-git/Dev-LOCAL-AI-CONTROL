@@ -1,6 +1,6 @@
 [package]
 name = "ai-quota-monitor"
-version = "0.1.6"
+version = "0.1.7"
 description = "Quota Pulse — Local AI usage quota monitor for Codex & Antigravity"
 authors = ["Nguyen Hoang"]
 edition = "2024"

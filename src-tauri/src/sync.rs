@@ -203,6 +203,9 @@ pub fn build_bundle(db: &DbState, include_synced: bool) -> Result<SyncBundle, St
     let mut sync_accounts = Vec::with_capacity(accounts.len());
 
     for acc in &accounts {
+        if acc.provider == "codex" && acc.auto_label && acc.codex_account_id.is_none() {
+            continue;
+        }
         let key = compute_sync_key_with_counts(acc, &folder_counts);
         id_to_key.insert(acc.id.clone(), key.clone());
         sync_accounts.push(SyncAccountInfo {
@@ -506,6 +509,9 @@ pub fn import_from_folder(db: &DbState, sync_dir: &Path) -> Result<(usize, usize
 pub fn sync_with_folder(db: &DbState, sync_dir: &Path) -> Result<SyncResult, String> {
     let (imported_snapshots, imported_accounts, peer_files_read) =
         import_from_folder(db, sync_dir)?;
+    if imported_snapshots > 0 || imported_accounts > 0 {
+        let _ = crate::watcher::merge_orphan_auto_accounts(db);
+    }
     export_to_folder(db, sync_dir)?;
     Ok(SyncResult {
         imported_snapshots,
@@ -1039,5 +1045,47 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir_home);
         let _ = std::fs::remove_dir_all(dir_office);
         let _ = std::fs::remove_dir_all(sync_dir);
+    }
+
+    #[test]
+    fn does_not_export_unconfirmed_auto_orphan_card() {
+        let dir_home = temp_dir("noexp_home");
+        let db_home = DbState::open(&dir_home.join("test.db")).unwrap();
+
+        let real = db_home
+            .add_account(
+                "dathoangbrobim1504@gmail.com".to_string(),
+                "codex".to_string(),
+                "codex_home".to_string(),
+                Some(r"C:\Users\home\.codex".to_string()),
+                "#8B5CF6".to_string(),
+            )
+            .unwrap();
+        db_home
+            .set_account_identity(
+                &real.id,
+                Some(2_000_000),
+                Some("plus".to_string()),
+                None,
+                Some("cid-real".to_string()),
+            )
+            .unwrap();
+
+        let orphan = db_home
+            .add_account(
+                "Codex PLUS #5 · reset T4 14:19".to_string(),
+                "codex".to_string(),
+                "codex_home".to_string(),
+                Some(r"C:\Users\home\.codex".to_string()),
+                "#10B981".to_string(),
+            )
+            .unwrap();
+        db_home.set_auto_label(&orphan.id, true).unwrap();
+
+        let bundle = build_bundle(&db_home, false).unwrap();
+        assert_eq!(bundle.accounts.len(), 1);
+        assert_eq!(bundle.accounts[0].label, "dathoangbrobim1504@gmail.com");
+
+        let _ = std::fs::remove_dir_all(dir_home);
     }
 }

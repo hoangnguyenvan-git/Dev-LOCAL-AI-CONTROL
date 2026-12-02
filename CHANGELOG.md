@@ -2,6 +2,12 @@
 
 Tất cả các thay đổi quan trọng của **Quota Pulse (`ai-quota-monitor`)** được ghi lại tại đây.
 
+## [0.1.7] - 2026-12-02
+
+### Sửa lỗi & Cải tiến
+- **Tự động gộp thẻ orphan sinh ra qua Sync 2 máy (`merge_orphan_auto_accounts`):** Khi một thẻ tạm (`auto_label = true`, `codex_account_id = null`) có `weekly_anchor` khớp duy nhất với một tài khoản Codex thật, ứng dụng tự động gộp ngay về tài khoản chủ kể cả khi máy hiện tại không có file log JSONL cục bộ của thẻ đó.
+- **Chặn lây lan thẻ tạm qua thư mục đồng bộ (`build_bundle` & `sync_with_folder`):** Không export các thẻ tạm chưa xác thực danh tính (`auto_label = true`, `codex_account_id = null`) lên thư mục đồng bộ, đồng thời tự động chạy dọn/gộp thẻ trùng ngay sau khi nhập dữ liệu từ máy kia.
+
 ## [0.1.6] - 2026-12-02
 
 ### Sửa lỗi & Cải tiến

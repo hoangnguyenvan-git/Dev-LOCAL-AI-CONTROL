@@ -1,6 +1,6 @@
 # Quota Pulse (`ai-quota-monitor`)
 
-[![Version](https://img.shields.io/badge/version-v0.1.6-4f46e5?style=flat-square)](https://github.com/hoangnguyenvan-git/Dev-LOCAL-AI-CONTROL/releases)
+[![Version](https://img.shields.io/badge/version-v0.1.7-4f46e5?style=flat-square)](https://github.com/hoangnguyenvan-git/Dev-LOCAL-AI-CONTROL/releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64-0ea5e9?style=flat-square)](https://github.com/hoangnguyenvan-git/Dev-LOCAL-AI-CONTROL/releases)
 [![Privacy](https://img.shields.io/badge/privacy-100%25%20Offline%20%C2%B7%20Read--Only-10b981?style=flat-square)](#-nguy%C3%AAn-t%E1%BA%AFc-b%E1%BA%A3o-m%E1%BA%ADt--quy%E1%BB%81n-ri%C3%AAng-t%C6%B0)
 [![Tauri v2](https://img.shields.io/badge/Tauri%20v2-React%20%2B%20SQLite-7c3aed?style=flat-square)](./src-tauri/Cargo.toml)
