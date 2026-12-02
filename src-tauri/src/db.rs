@@ -399,15 +399,24 @@ impl DbState {
         &self,
         source_file: &str,
     ) -> Result<Option<String>, String> {
+        Ok(self
+            .get_first_weekly_snapshot_for_file(source_file)?
+            .map(|(account_id, _)| account_id))
+    }
+
+    pub fn get_first_weekly_snapshot_for_file(
+        &self,
+        source_file: &str,
+    ) -> Result<Option<(String, String)>, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         conn.query_row(
-            "SELECT account_id
+            "SELECT account_id, captured_at
              FROM snapshots
              WHERE source_file = ?1 AND window = 'weekly'
              ORDER BY captured_at ASC, id ASC
              LIMIT 1",
             params![source_file],
-            |row| row.get::<_, String>(0),
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
         )
         .optional()
         .map_err(|e| e.to_string())
@@ -1321,6 +1330,7 @@ mod tests {
             &known,
             Some(anchor_new),
             None,
+            false,
             Utc::now().timestamp(),
             Some(&accounts[0].id),
             &[],

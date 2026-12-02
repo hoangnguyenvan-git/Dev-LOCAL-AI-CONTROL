@@ -1,8 +1,16 @@
+use chrono::DateTime;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionMetaInfo {
+    pub creator_account_id: String,
+    pub created_unix: Option<i64>,
+    pub is_forked: bool,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ParsedRateWindow {
@@ -131,9 +139,9 @@ pub fn read_jsonl_incremental(
     Ok((next_offset, results))
 }
 
-/// Parses a `session_meta` JSONL line to extract `payload.creator_account_id` (an opaque UUID,
-/// never an email or credential). Returns `None` for other event types or missing/malformed fields.
-pub fn parse_session_meta_account_id(line: &str) -> Option<String> {
+/// Parses a `session_meta` JSONL line to extract `creator_account_id`, session creation
+/// timestamp, and whether the session was forked (`history_base` or `forked_from_id` present).
+pub fn parse_session_meta(line: &str) -> Option<SessionMetaInfo> {
     let trimmed = line.trim();
     if trimmed.is_empty() {
         return None;
@@ -142,21 +150,32 @@ pub fn parse_session_meta_account_id(line: &str) -> Option<String> {
     if root.get("type")?.as_str()? != "session_meta" {
         return None;
     }
-    let cid = root
-        .get("payload")?
-        .get("creator_account_id")?
-        .as_str()?
-        .trim();
+    let payload = root.get("payload")?;
+    let cid = payload.get("creator_account_id")?.as_str()?.trim();
     if cid.is_empty() {
-        None
-    } else {
-        Some(cid.to_string())
+        return None;
     }
+
+    let created_unix = root
+        .get("timestamp")
+        .or_else(|| payload.get("timestamp"))
+        .and_then(|v| v.as_str())
+        .and_then(|s| DateTime::parse_from_rfc3339(s.trim()).ok())
+        .map(|dt| dt.timestamp());
+
+    let is_forked = payload.get("history_base").is_some_and(|v| !v.is_null())
+        || payload.get("forked_from_id").is_some_and(|v| !v.is_null());
+
+    Some(SessionMetaInfo {
+        creator_account_id: cid.to_string(),
+        created_unix,
+        is_forked,
+    })
 }
 
 /// Opens a Codex session JSONL file read-only and scans up to the first 10 lines
-/// for `session_meta.payload.creator_account_id`.
-pub fn read_session_creator_account_id(path: &Path) -> Option<String> {
+/// for `session_meta`.
+pub fn read_session_meta(path: &Path) -> Option<SessionMetaInfo> {
     let file = File::open(path).ok()?;
     let mut reader = BufReader::new(file);
     let mut line = String::new();
@@ -166,11 +185,23 @@ pub fn read_session_creator_account_id(path: &Path) -> Option<String> {
         if n == 0 {
             break;
         }
-        if let Some(cid) = parse_session_meta_account_id(&line) {
-            return Some(cid);
+        if let Some(meta) = parse_session_meta(&line) {
+            return Some(meta);
         }
     }
     None
+}
+
+/// Parses a `session_meta` JSONL line to extract `payload.creator_account_id` (an opaque UUID,
+/// never an email or credential). Returns `None` for other event types or missing/malformed fields.
+pub fn parse_session_meta_account_id(line: &str) -> Option<String> {
+    parse_session_meta(line).map(|m| m.creator_account_id)
+}
+
+/// Opens a Codex session JSONL file read-only and scans up to the first 10 lines
+/// for `session_meta.payload.creator_account_id`.
+pub fn read_session_creator_account_id(path: &Path) -> Option<String> {
+    read_session_meta(path).map(|m| m.creator_account_id)
 }
 
 #[cfg(test)]
@@ -226,5 +257,22 @@ mod tests {
         let missing = r#"{"timestamp":"2026-11-28T06:43:16.000Z","type":"session_meta","payload":{"creator_account_id":"   "}}"#;
         assert!(parse_session_meta_account_id(missing).is_none());
         assert!(parse_session_meta_account_id("{bad json").is_none());
+    }
+
+    #[test]
+    fn parses_session_meta_fresh_vs_forked() {
+        let fresh = r#"{"timestamp":"2026-12-02T05:14:37.928Z","type":"session_meta","payload":{"creator_account_id":"cid-1","history_mode":"paginated"}}"#;
+        let info = parse_session_meta(fresh).expect("fresh session_meta should parse");
+        assert_eq!(info.creator_account_id, "cid-1");
+        assert_eq!(info.created_unix, Some(1_796_188_477));
+        assert!(!info.is_forked);
+
+        let forked_base = r#"{"timestamp":"2026-12-01T06:58:34.759Z","type":"session_meta","payload":{"creator_account_id":"cid-2","history_base":{"items":[]}}}"#;
+        let info_fb = parse_session_meta(forked_base).expect("forked history_base should parse");
+        assert!(info_fb.is_forked);
+
+        let forked_id = r#"{"timestamp":"2026-12-01T06:58:34.759Z","type":"session_meta","payload":{"creator_account_id":"cid-3","forked_from_id":"thread-0"}}"#;
+        let info_fi = parse_session_meta(forked_id).expect("forked_from_id should parse");
+        assert!(info_fi.is_forked);
     }
 }

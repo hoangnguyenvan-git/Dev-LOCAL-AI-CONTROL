@@ -155,6 +155,23 @@ fn apply_matched_updates(
         }
     }
 
+    if let Some(ra) = remote_acc.weekly_anchor {
+        let should_advance = local_accounts[idx]
+            .weekly_anchor
+            .map(|la| ra > la + ANCHOR_TOLERANCE_SECS)
+            .unwrap_or(true);
+        if should_advance {
+            let _ = db.set_account_identity(
+                &local_accounts[idx].id,
+                Some(ra),
+                None,
+                None,
+                None,
+            );
+            local_accounts[idx].weekly_anchor = Some(ra);
+        }
+    }
+
     if local_accounts[idx].auto_label
         && !remote_acc.auto_label
         && !remote_acc.label.trim().is_empty()
@@ -960,5 +977,67 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir_office);
         let _ = std::fs::remove_dir_all(sync_dir);
         let _ = std::fs::remove_dir_all(office_codex);
+    }
+
+    #[test]
+    fn matched_codex_account_id_advances_weekly_anchor_from_peer() {
+        let dir_home = temp_dir("adv_home");
+        let dir_office = temp_dir("adv_office");
+        let sync_dir = temp_dir("adv_sync");
+        let db_home = DbState::open(&dir_home.join("test.db")).unwrap();
+        let db_office = DbState::open(&dir_office.join("test.db")).unwrap();
+
+        let now = Utc::now().timestamp();
+        let old_anchor = now + 200_000;
+        let new_anchor = now + 604_800;
+
+        let acc_home = db_home
+            .add_account(
+                "Anhduyy1212@gmail.com".to_string(),
+                "codex".to_string(),
+                "codex_home".to_string(),
+                Some(r"C:\Users\home\.codex".to_string()),
+                "#F59E0B".to_string(),
+            )
+            .unwrap();
+        db_home
+            .set_account_identity(
+                &acc_home.id,
+                Some(new_anchor),
+                Some("plus".to_string()),
+                None,
+                Some("cid-adv".to_string()),
+            )
+            .unwrap();
+
+        let acc_office = db_office
+            .add_account(
+                "Anhduyy1212@gmail.com".to_string(),
+                "codex".to_string(),
+                "codex_home".to_string(),
+                Some(r"C:\Users\office\.codex".to_string()),
+                "#F59E0B".to_string(),
+            )
+            .unwrap();
+        db_office
+            .set_account_identity(
+                &acc_office.id,
+                Some(old_anchor),
+                Some("plus".to_string()),
+                None,
+                Some("cid-adv".to_string()),
+            )
+            .unwrap();
+
+        export_to_folder(&db_home, &sync_dir).unwrap();
+        sync_with_folder(&db_office, &sync_dir).unwrap();
+
+        let updated = db_office.list_accounts().unwrap();
+        assert_eq!(updated.len(), 1);
+        assert_eq!(updated[0].weekly_anchor, Some(new_anchor));
+
+        let _ = std::fs::remove_dir_all(dir_home);
+        let _ = std::fs::remove_dir_all(dir_office);
+        let _ = std::fs::remove_dir_all(sync_dir);
     }
 }

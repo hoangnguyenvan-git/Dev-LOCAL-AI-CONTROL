@@ -2,6 +2,18 @@ use chrono::{Datelike, DateTime, Local, TimeZone, Weekday};
 use std::path::Path;
 
 pub const ANCHOR_TOLERANCE_SECS: i64 = 900;
+pub const FRESH_SESSION_WINDOW_SECS: i64 = 600;
+
+pub fn is_fresh_non_forked(
+    created_unix: Option<i64>,
+    is_forked: bool,
+    captured_unix: i64,
+) -> bool {
+    !is_forked
+        && created_unix
+            .map(|t| captured_unix >= t - 60 && captured_unix - t <= FRESH_SESSION_WINDOW_SECS)
+            .unwrap_or(false)
+}
 
 pub fn normalize_path_key(path: &Path) -> String {
     let raw = path.to_string_lossy().to_string();
@@ -82,6 +94,7 @@ pub fn route_record(
     known: &[KnownIdentity],
     weekly_resets_at: Option<i64>,
     session_codex_account_id: Option<&str>,
+    session_is_fresh_non_forked: bool,
     captured_unix: i64,
     active_id: Option<&str>,
     ignored_anchors: &[i64],
@@ -162,7 +175,11 @@ pub fn route_record(
                         && (a - w).abs() > ANCHOR_TOLERANCE_SECS
                 })
                 .unwrap_or(false);
-            if !is_unexpired_different {
+            let is_early_reset = session_is_fresh_non_forked
+                && k.weekly_anchor
+                    .map(|a| w > a + ANCHOR_TOLERANCE_SECS)
+                    .unwrap_or(false);
+            if !is_unexpired_different || is_early_reset {
                 return RouteDecision::Existing {
                     account_id: k.account_id.clone(),
                     new_anchor: Some(w),
@@ -297,7 +314,7 @@ mod tests {
     #[test]
     fn same_anchor_routes_to_existing() {
         let known = vec![id("acc-1", Some(2_000_000), 1_000_000)];
-        let d = route_record(&known, Some(2_000_000), None, 1_500_000, Some("acc-1"), &[]);
+        let d = route_record(&known, Some(2_000_000), None, false, 1_500_000, Some("acc-1"), &[]);
         assert_eq!(
             d,
             RouteDecision::Existing {
@@ -315,6 +332,7 @@ mod tests {
             &known,
             Some(2_000_300),
             Some("cid-1"),
+            false,
             1_500_000,
             Some("acc-1"),
             &[],
@@ -336,6 +354,7 @@ mod tests {
             &known,
             Some(2_100_000),
             Some("cid-2"),
+            false,
             1_500_000,
             Some("acc-1"),
             &[],
@@ -352,7 +371,7 @@ mod tests {
     #[test]
     fn expired_anchor_rollover_updates_existing() {
         let known = vec![id("acc-1", Some(2_000_000), 1_900_000)];
-        let d = route_record(&known, Some(2_604_800), None, 2_002_000, Some("acc-1"), &[]);
+        let d = route_record(&known, Some(2_604_800), None, false, 2_002_000, Some("acc-1"), &[]);
         assert_eq!(
             d,
             RouteDecision::Existing {
@@ -369,7 +388,7 @@ mod tests {
             id("acc-1", Some(2_000_000), 1_000_000),
             id("acc-2", Some(2_100_000), 1_200_000),
         ];
-        let d = route_record(&known, None, None, 1_500_000, Some("acc-2"), &[]);
+        let d = route_record(&known, None, None, false, 1_500_000, Some("acc-2"), &[]);
         assert_eq!(
             d,
             RouteDecision::Existing {
@@ -383,7 +402,7 @@ mod tests {
     #[test]
     fn null_anchor_is_adopted() {
         let known = vec![id("acc-1", None, 1_000_000)];
-        let d = route_record(&known, Some(2_000_000), None, 1_500_000, Some("acc-1"), &[]);
+        let d = route_record(&known, Some(2_000_000), None, false, 1_500_000, Some("acc-1"), &[]);
         assert_eq!(
             d,
             RouteDecision::Existing {
@@ -401,6 +420,7 @@ mod tests {
             &known,
             Some(2_200_200),
             None,
+            false,
             1_500_000,
             Some("acc-1"),
             &[2_200_000],
@@ -419,6 +439,7 @@ mod tests {
             &known,
             Some(2_250_000),
             Some("cid-creator"),
+            false,
             1_500_000,
             Some("acc-creator"),
             &[],
@@ -444,6 +465,7 @@ mod tests {
             &known,
             Some(2_604_800),
             Some("cid-1"),
+            false,
             2_010_000,
             Some("acc-2"),
             &[],
@@ -470,6 +492,7 @@ mod tests {
             &known,
             Some(2_000_100),
             Some("cid-1"),
+            false,
             1_960_000,
             Some("acc-2"),
             &[],
@@ -496,6 +519,7 @@ mod tests {
             &known,
             Some(2_600_000),
             Some("cid-active"),
+            false,
             2_000_000,
             Some("acc-active"),
             &[],
@@ -504,6 +528,32 @@ mod tests {
             d,
             RouteDecision::Existing {
                 account_id: "acc-expired".to_string(),
+                new_anchor: Some(2_600_000),
+                bind_codex_account_id: None,
+            }
+        );
+    }
+
+    #[test]
+    fn fresh_non_forked_session_routes_early_global_reset_to_existing_owner() {
+        let known = vec![
+            id_cid("acc-owner", Some(2_500_000), 1_900_000, "cid-owner"),
+            id_cid("acc-other", Some(2_100_000), 1_950_000, "cid-other"),
+        ];
+        // Unexpired anchor 2_500_000 gets globally reset forward to 2_600_000 at captured_unix = 2_000_000.
+        let d = route_record(
+            &known,
+            Some(2_600_000),
+            Some("cid-owner"),
+            true,
+            2_000_000,
+            Some("acc-other"),
+            &[],
+        );
+        assert_eq!(
+            d,
+            RouteDecision::Existing {
+                account_id: "acc-owner".to_string(),
                 new_anchor: Some(2_600_000),
                 bind_codex_account_id: None,
             }

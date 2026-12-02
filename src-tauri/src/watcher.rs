@@ -1,8 +1,10 @@
 use crate::account_router::{
-    make_auto_label, normalize_path_key, route_record, KnownIdentity, RouteDecision,
-    ANCHOR_TOLERANCE_SECS,
+    is_fresh_non_forked, make_auto_label, normalize_path_key, route_record, KnownIdentity,
+    RouteDecision, ANCHOR_TOLERANCE_SECS,
 };
-use crate::codex_parser::{read_jsonl_incremental, read_session_creator_account_id, ParsedRateLimits};
+use crate::codex_parser::{
+    read_jsonl_incremental, read_session_creator_account_id, read_session_meta, ParsedRateLimits,
+};
 use crate::db::{Account, AccountStatus, AppSettings, DbState, IgnoredAnchor, SnapshotRecord};
 use crate::sync;
 use chrono::{DateTime, Utc};
@@ -125,15 +127,18 @@ pub fn merge_orphan_auto_accounts(db: &DbState) -> Result<usize, String> {
             continue;
         };
         for src in files {
-            let Ok(Some(first_acc_id)) = db.get_first_weekly_account_for_file(&src) else {
+            let Ok(Some((first_acc_id, first_captured_at))) =
+                db.get_first_weekly_snapshot_for_file(&src)
+            else {
                 continue;
             };
             if first_acc_id != orphan.id {
                 continue;
             }
-            let Some(cid) = read_session_creator_account_id(Path::new(&src)) else {
+            let Some(meta) = read_session_meta(Path::new(&src)) else {
                 continue;
             };
+            let cid = meta.creator_account_id;
             let Some(owner) = cid_owners.get(&cid).cloned() else {
                 continue;
             };
@@ -141,10 +146,15 @@ pub fn merge_orphan_auto_accounts(db: &DbState) -> Result<usize, String> {
                 continue;
             }
 
+            let is_fresh = DateTime::parse_from_rfc3339(&first_captured_at)
+                .map(|dt| is_fresh_non_forked(meta.created_unix, meta.is_forked, dt.timestamp()))
+                .unwrap_or(false);
+
             let owner_eligible = match (owner.weekly_anchor, orphan.weekly_anchor) {
                 (None, _) => true,
                 (Some(oa), _) if oa + ANCHOR_TOLERANCE_SECS <= now_unix => true,
                 (Some(oa), Some(ora)) if (oa - ora).abs() <= ANCHOR_TOLERANCE_SECS => true,
+                (Some(oa), Some(ora)) if is_fresh && ora > oa + ANCHOR_TOLERANCE_SECS => true,
                 _ => false,
             };
 
@@ -251,7 +261,10 @@ pub fn scan_codex_home(db: &DbState, base_path: &str) -> Result<ScanOutcome, Str
         match read_jsonl_incremental(&file_path, start_offset) {
             Ok((next_offset, parsed)) => {
                 if !parsed.is_empty() {
-                    let session_cid = read_session_creator_account_id(&file_path);
+                    let session_meta = read_session_meta(&file_path);
+                    let session_cid = session_meta
+                        .as_ref()
+                        .map(|m| m.creator_account_id.as_str());
                     let mut batches: Vec<(String, Vec<ParsedRateLimits>)> = Vec::new();
 
                     for rec in parsed {
@@ -263,11 +276,16 @@ pub fn scan_codex_home(db: &DbState, base_path: &str) -> Result<ScanOutcome, Str
                         let captured_unix = DateTime::parse_from_rfc3339(&rec.captured_at)
                             .map(|dt| dt.timestamp())
                             .unwrap_or_else(|_| Utc::now().timestamp());
+                        let is_fresh = session_meta
+                            .as_ref()
+                            .map(|m| is_fresh_non_forked(m.created_unix, m.is_forked, captured_unix))
+                            .unwrap_or(false);
 
                         let decision = route_record(
                             &known,
                             weekly_w,
-                            session_cid.as_deref(),
+                            session_cid,
+                            is_fresh,
                             captured_unix,
                             active_id.as_deref(),
                             &ignored_anchors,
@@ -665,6 +683,11 @@ pub fn spawn_background_watcher(app: AppHandle) {
             }
             let outcome = scan_all_accounts(&db).unwrap_or_default();
             notify_new_accounts(&app, &outcome.new_accounts);
+            let post_scan_merged = if outcome.inserted > 0 {
+                merge_orphan_auto_accounts(&db).unwrap_or(0)
+            } else {
+                0
+            };
             let mut synced_imports = 0usize;
             if let Some(dir) = settings
                 .sync_folder_path
@@ -680,6 +703,7 @@ pub fn spawn_background_watcher(app: AppHandle) {
             if outcome.inserted > 0
                 || synced_imports > 0
                 || startup_merged > 0
+                || post_scan_merged > 0
                 || !discovered.is_empty()
                 || !outcome.new_accounts.is_empty()
             {
@@ -744,6 +768,11 @@ pub fn spawn_background_watcher(app: AppHandle) {
 
             let outcome = scan_all_accounts(&db).unwrap_or_default();
             notify_new_accounts(&app, &outcome.new_accounts);
+            let post_scan_merged = if outcome.inserted > 0 {
+                merge_orphan_auto_accounts(&db).unwrap_or(0)
+            } else {
+                0
+            };
 
             let mut imported = 0usize;
             if let Some(dir) = latest_settings
@@ -758,6 +787,7 @@ pub fn spawn_background_watcher(app: AppHandle) {
                 }
                 if outcome.inserted > 0
                     || merged > 0
+                    || post_scan_merged > 0
                     || !discovered.is_empty()
                     || !outcome.new_accounts.is_empty()
                 {
@@ -770,6 +800,7 @@ pub fn spawn_background_watcher(app: AppHandle) {
             if outcome.inserted > 0
                 || imported > 0
                 || merged > 0
+                || post_scan_merged > 0
                 || got_fs_event
                 || !discovered.is_empty()
                 || !outcome.new_accounts.is_empty()
@@ -949,6 +980,97 @@ mod tests {
             .find(|s| s.account.id == acc_active.id)
             .expect("gamerjaquely untouched");
         assert_eq!(gamer.account.weekly_anchor, Some(now + 300_000));
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn merges_orphan_auto_account_on_early_global_reset_with_fresh_session() {
+        let dir = temp_dir("merge_orphan_early_reset");
+        let db = DbState::open(&dir.join("test.db")).unwrap();
+        let now = Utc::now().timestamp();
+
+        // Owner still has an unexpired weekly_anchor (global reset happened early)
+        let owner = db
+            .add_account(
+                "Anhduyy1212@gmail.com".to_string(),
+                "codex".to_string(),
+                "codex_home".to_string(),
+                Some(r"C:\Users\demo\.codex".to_string()),
+                "#F59E0B".to_string(),
+            )
+            .unwrap();
+        db.set_account_identity(
+            &owner.id,
+            Some(now + 400_000),
+            Some("plus".to_string()),
+            None,
+            Some("cid-anhduy".to_string()),
+        )
+        .unwrap();
+
+        let new_anchor = now + 604_800;
+        let orphan = db
+            .add_account(
+                "Codex PLUS #5 · reset T4 12:07".to_string(),
+                "codex".to_string(),
+                "codex_home".to_string(),
+                Some(r"C:\Users\demo\.codex".to_string()),
+                "#10B981".to_string(),
+            )
+            .unwrap();
+        db.set_auto_label(&orphan.id, true).unwrap();
+        db.set_account_identity(
+            &orphan.id,
+            Some(new_anchor),
+            Some("plus".to_string()),
+            None,
+            None,
+        )
+        .unwrap();
+
+        let created_ts = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
+        let snap_ts = (Utc::now() + chrono::Duration::seconds(5))
+            .to_rfc3339_opts(SecondsFormat::Millis, true);
+
+        let fresh_file = dir.join("fresh.jsonl");
+        std::fs::write(
+            &fresh_file,
+            serde_json::json!({
+                "timestamp": created_ts,
+                "type": "session_meta",
+                "payload": {
+                    "creator_account_id": "cid-anhduy",
+                    "history_mode": "paginated"
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        db.insert_parsed_snapshots(
+            &orphan.id,
+            &fresh_file.to_string_lossy(),
+            &[ParsedRateLimits {
+                captured_at: snap_ts,
+                plan_type: Some("plus".to_string()),
+                windows: vec![ParsedRateWindow {
+                    window: "weekly".to_string(),
+                    used_percent: 2.0,
+                    window_minutes: Some(10080),
+                    resets_at: new_anchor,
+                }],
+            }],
+        )
+        .unwrap();
+
+        let merged = merge_orphan_auto_accounts(&db).unwrap();
+        assert_eq!(merged, 1);
+
+        let statuses = db.get_latest_statuses().unwrap();
+        assert_eq!(statuses.len(), 1);
+        assert_eq!(statuses[0].account.id, owner.id);
+        assert_eq!(statuses[0].account.weekly_anchor, Some(new_anchor));
 
         let _ = std::fs::remove_dir_all(dir);
     }
