@@ -175,11 +175,18 @@ pub fn route_record(
                         && (a - w).abs() > ANCHOR_TOLERANCE_SECS
                 })
                 .unwrap_or(false);
-            let is_early_reset = session_is_fresh_non_forked
-                && k.weekly_anchor
-                    .map(|a| w > a + ANCHOR_TOLERANCE_SECS)
-                    .unwrap_or(false);
-            if !is_unexpired_different || is_early_reset {
+            if session_is_fresh_non_forked {
+                let next_anchor = match k.weekly_anchor {
+                    Some(a) if w < a - ANCHOR_TOLERANCE_SECS => None,
+                    _ => Some(w),
+                };
+                return RouteDecision::Existing {
+                    account_id: k.account_id.clone(),
+                    new_anchor: next_anchor,
+                    bind_codex_account_id: None,
+                };
+            }
+            if !is_unexpired_different {
                 return RouteDecision::Existing {
                     account_id: k.account_id.clone(),
                     new_anchor: Some(w),
@@ -555,6 +562,33 @@ mod tests {
             RouteDecision::Existing {
                 account_id: "acc-owner".to_string(),
                 new_anchor: Some(2_600_000),
+                bind_codex_account_id: None,
+            }
+        );
+    }
+
+    #[test]
+    fn fresh_non_forked_historical_session_routes_to_owner_without_downgrading_anchor() {
+        let known = vec![
+            id_cid("acc-owner", Some(2_600_000), 2_000_000, "cid-owner"),
+            id_cid("acc-other", Some(2_100_000), 1_950_000, "cid-other"),
+        ];
+        // Scanning an older historical file of cid-owner (anchor 1_900_000 < 2_600_000)
+        // must route to acc-owner without downgrading weekly_anchor.
+        let d = route_record(
+            &known,
+            Some(1_900_000),
+            Some("cid-owner"),
+            true,
+            1_500_000,
+            Some("acc-other"),
+            &[],
+        );
+        assert_eq!(
+            d,
+            RouteDecision::Existing {
+                account_id: "acc-owner".to_string(),
+                new_anchor: None,
                 bind_codex_account_id: None,
             }
         );

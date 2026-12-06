@@ -2,6 +2,12 @@
 
 Tất cả các thay đổi quan trọng của **Quota Pulse (`ai-quota-monitor`)** được ghi lại tại đây.
 
+## [0.1.8] - 2026-12-06
+
+### Sửa lỗi
+- **Chặn vòng lặp tách/gộp khi bấm Làm mới (`repair_mixed_unexpired_codex_accounts`):** Bỏ qua các tài khoản đã có `codex_account_id` để các đợt reset quota global liên tiếp trong cùng tuần không bị tách ngược thành thẻ tạm mỗi lần khởi động hoặc bấm Quét lại; đồng thời không ghi đè lùi `last_seen_at` trong `set_account_identity`.
+- **Gộp sạch thẻ orphan thuộc chu kỳ cũ (`merge_orphan_auto_accounts` & `route_record`):** Cho phép gộp và định tuyến các phiên mới không fork thuộc về `codex_account_id` gốc ngay cả khi mốc tuần của thẻ/log đó cũ hơn mốc hiện tại của tài khoản chủ (không làm lùi `weekly_anchor` mới nhất).
+
 ## [0.1.7] - 2026-12-02
 
 ### Sửa lỗi & Cải tiến

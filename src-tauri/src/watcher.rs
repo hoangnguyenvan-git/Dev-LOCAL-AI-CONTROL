@@ -173,13 +173,13 @@ pub fn merge_orphan_auto_accounts(db: &DbState) -> Result<usize, String> {
                 .map(|dt| is_fresh_non_forked(meta.created_unix, meta.is_forked, dt.timestamp()))
                 .unwrap_or(false);
 
-            let owner_eligible = match (owner.weekly_anchor, orphan.weekly_anchor) {
-                (None, _) => true,
-                (Some(oa), _) if oa + ANCHOR_TOLERANCE_SECS <= now_unix => true,
-                (Some(oa), Some(ora)) if (oa - ora).abs() <= ANCHOR_TOLERANCE_SECS => true,
-                (Some(oa), Some(ora)) if is_fresh && ora > oa + ANCHOR_TOLERANCE_SECS => true,
-                _ => false,
-            };
+            let owner_eligible = is_fresh
+                || match (owner.weekly_anchor, orphan.weekly_anchor) {
+                    (None, _) => true,
+                    (Some(oa), _) if oa + ANCHOR_TOLERANCE_SECS <= now_unix => true,
+                    (Some(oa), Some(ora)) if (oa - ora).abs() <= ANCHOR_TOLERANCE_SECS => true,
+                    _ => false,
+                };
 
             if owner_eligible {
                 db.merge_account_into(&orphan.id, &owner.id)?;
@@ -1172,6 +1172,97 @@ mod tests {
         assert_eq!(statuses.len(), 1);
         assert_eq!(statuses[0].account.id, owner.id);
         assert_eq!(statuses[0].window_weekly.as_ref().unwrap().used_percent, 12.0);
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn merges_older_cycle_orphan_with_fresh_session_without_downgrading_owner_anchor() {
+        let dir = temp_dir("merge_older_orphan");
+        let db = DbState::open(&dir.join("test.db")).unwrap();
+        let now = Utc::now().timestamp();
+        let owner_anchor = now + 500_000;
+        let older_anchor = now + 200_000;
+
+        let owner = db
+            .add_account(
+                "Anhduyy1212@gmail.com".to_string(),
+                "codex".to_string(),
+                "codex_home".to_string(),
+                Some(r"C:\Users\demo\.codex".to_string()),
+                "#F59E0B".to_string(),
+            )
+            .unwrap();
+        db.set_account_identity(
+            &owner.id,
+            Some(owner_anchor),
+            Some("plus".to_string()),
+            None,
+            Some("cid-anhduy".to_string()),
+        )
+        .unwrap();
+
+        let orphan = db
+            .add_account(
+                "Codex PLUS #8 · reset T4 12:07".to_string(),
+                "codex".to_string(),
+                "codex_home".to_string(),
+                Some(r"C:\Users\demo\.codex".to_string()),
+                "#10B981".to_string(),
+            )
+            .unwrap();
+        db.set_auto_label(&orphan.id, true).unwrap();
+        db.set_account_identity(
+            &orphan.id,
+            Some(older_anchor),
+            Some("plus".to_string()),
+            None,
+            None,
+        )
+        .unwrap();
+
+        let created_ts = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
+        let snap_ts = (Utc::now() + chrono::Duration::seconds(4))
+            .to_rfc3339_opts(SecondsFormat::Millis, true);
+
+        let fresh_file = dir.join("older_fresh.jsonl");
+        std::fs::write(
+            &fresh_file,
+            serde_json::json!({
+                "timestamp": created_ts,
+                "type": "session_meta",
+                "payload": {
+                    "creator_account_id": "cid-anhduy",
+                    "history_mode": "paginated"
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        db.insert_parsed_snapshots(
+            &orphan.id,
+            &fresh_file.to_string_lossy(),
+            &[ParsedRateLimits {
+                captured_at: snap_ts,
+                plan_type: Some("plus".to_string()),
+                windows: vec![ParsedRateWindow {
+                    window: "weekly".to_string(),
+                    used_percent: 33.0,
+                    window_minutes: Some(10080),
+                    resets_at: older_anchor,
+                }],
+            }],
+        )
+        .unwrap();
+
+        let merged = merge_orphan_auto_accounts(&db).unwrap();
+        assert_eq!(merged, 1);
+
+        let statuses = db.get_latest_statuses().unwrap();
+        assert_eq!(statuses.len(), 1);
+        assert_eq!(statuses[0].account.id, owner.id);
+        assert_eq!(statuses[0].account.weekly_anchor, Some(owner_anchor));
 
         let _ = std::fs::remove_dir_all(dir);
     }

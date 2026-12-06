@@ -342,7 +342,10 @@ impl DbState {
             "UPDATE accounts
              SET weekly_anchor = COALESCE(?1, weekly_anchor),
                  plan_type = COALESCE(?2, plan_type),
-                 last_seen_at = COALESCE(?3, last_seen_at),
+                 last_seen_at = CASE
+                     WHEN ?3 IS NOT NULL AND (last_seen_at IS NULL OR last_seen_at < ?3) THEN ?3
+                     ELSE last_seen_at
+                 END,
                  codex_account_id = COALESCE(?4, codex_account_id)
              WHERE id = ?5",
             params![weekly_anchor, plan_type, last_seen_at, codex_account_id, id],
@@ -1025,7 +1028,10 @@ impl DbState {
         let mut created_accounts = Vec::new();
 
         for acc in &accounts {
-            if acc.provider != "codex" || acc.source != "codex_home" {
+            if acc.provider != "codex"
+                || acc.source != "codex_home"
+                || acc.codex_account_id.is_some()
+            {
                 continue;
             }
             let Some(base_path) = acc.path.as_deref().map(str::trim).filter(|s| !s.is_empty())
@@ -1502,6 +1508,64 @@ mod tests {
         let w2 = statuses2[0].window_weekly.as_ref().unwrap();
         assert_eq!(w2.used_percent, 2.0);
         assert_eq!(w2.resets_at, base_reset + 18_000);
+
+        let _ = std::fs::remove_dir_all(db_path.parent().unwrap());
+    }
+
+    #[test]
+    fn repair_mixed_accounts_skips_account_with_codex_account_id() {
+        let db_path = temp_db_path("repair_skips_cid");
+        let now = Utc::now().timestamp();
+        let anchor_old = now + 200_000;
+        let anchor_new = now + 500_000;
+
+        let db = DbState::open(&db_path).unwrap();
+        let acc = db
+            .add_account(
+                "Anhduyy1212@gmail.com".to_string(),
+                "codex".to_string(),
+                "codex_home".to_string(),
+                Some(r"C:\Users\hoang\.codex".to_string()),
+                "#F59E0B".to_string(),
+            )
+            .unwrap();
+        db.set_account_identity(
+            &acc.id,
+            Some(anchor_new),
+            Some("plus".to_string()),
+            None,
+            Some("cid-anhduy".to_string()),
+        )
+        .unwrap();
+
+        // Simulate multiple unexpired weekly anchors in history due to early global resets
+        db.insert_synced_snapshot(
+            &acc.id,
+            "2026-12-01T10:00:00.000Z",
+            "weekly",
+            40.0,
+            anchor_old,
+            Some("plus"),
+            "f1.jsonl",
+        )
+        .unwrap();
+        db.insert_synced_snapshot(
+            &acc.id,
+            "2026-12-03T10:00:00.000Z",
+            "weekly",
+            12.0,
+            anchor_new,
+            Some("plus"),
+            "f2.jsonl",
+        )
+        .unwrap();
+
+        let created = db.repair_mixed_accounts().unwrap();
+        assert!(created.is_empty());
+
+        let accounts = db.list_accounts().unwrap();
+        assert_eq!(accounts.len(), 1);
+        assert_eq!(accounts[0].weekly_anchor, Some(anchor_new));
 
         let _ = std::fs::remove_dir_all(db_path.parent().unwrap());
     }
