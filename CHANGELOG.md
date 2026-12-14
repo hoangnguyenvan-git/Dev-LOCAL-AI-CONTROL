@@ -2,6 +2,11 @@
 
 Tất cả các thay đổi quan trọng của **Quota Pulse (`ai-quota-monitor`)** được ghi lại tại đây.
 
+## [0.1.10] - 2026-12-14
+
+### Sửa lỗi
+- **Khóa hoàn toàn lỗ hổng thread cũ/fork cướp mốc tuần ở Step 3 (`route_record`):** Trong môi trường nhiều tài khoản, thread cũ hoặc thread fork không được phép gán mốc tuần mới cho tài khoản gốc ngay cả khi tài khoản gốc đã hết hạn chu kỳ cũ — chỉ phiên mới không fork (`<= 120s` sau khi tạo) mới được cập nhật mốc mới, chấm dứt triệt để việc thread fork cũ kéo nhầm số liệu sang tài khoản đã hết hạn.
+
 ## [0.1.9] - 2026-12-14
 
 ### Sửa lỗi & Cải tiến kiến trúc

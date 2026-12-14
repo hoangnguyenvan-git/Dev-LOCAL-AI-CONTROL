@@ -2,7 +2,7 @@ use chrono::{Datelike, DateTime, Local, TimeZone, Weekday};
 use std::path::Path;
 
 pub const ANCHOR_TOLERANCE_SECS: i64 = 900;
-pub const FRESH_SESSION_WINDOW_SECS: i64 = 600;
+pub const FRESH_SESSION_WINDOW_SECS: i64 = 120;
 
 pub fn is_fresh_non_forked(
     created_unix: Option<i64>,
@@ -196,21 +196,17 @@ pub fn route_record(
         }
     }
 
-    // 3. Match by permanent codex_account_id (unless its current weekly_anchor is unexpired & distinct,
-    // which indicates a resumed/forked thread under a different logged-in account)
+    // 3. Match by permanent codex_account_id:
+    // - Fresh non-forked sessions already matched in Step 1b unless another confirmed cid owns `w`.
+    // - Stale/resumed/forked threads in a multi-account setup must NEVER reassign a new weekly_anchor
+    //   to an already-anchored account (even if its old anchor expired), because a different account
+    //   may be resuming that old thread.
     let mut effective_cid = session_codex_account_id;
     if let Some(cid) = session_codex_account_id {
         if let Some(k) = known
             .iter()
             .find(|k| k.codex_account_id.as_deref() == Some(cid))
         {
-            let is_unexpired_different = k
-                .weekly_anchor
-                .map(|a| {
-                    a + ANCHOR_TOLERANCE_SECS > captured_unix
-                        && (a - w).abs() > ANCHOR_TOLERANCE_SECS
-                })
-                .unwrap_or(false);
             if session_is_fresh_non_forked {
                 let next_anchor = match k.weekly_anchor {
                     Some(a) if w < a - ANCHOR_TOLERANCE_SECS => None,
@@ -222,14 +218,14 @@ pub fn route_record(
                     bind_codex_account_id: None,
                 };
             }
-            if !is_unexpired_different {
+            if k.weekly_anchor.is_none() || known.len() == 1 {
                 return RouteDecision::Existing {
                     account_id: k.account_id.clone(),
                     new_anchor: Some(w),
                     bind_codex_account_id: None,
                 };
             }
-            // Thread creator belongs to another active unexpired account -> ignore creator ID for fallback steps
+            // Stale/resumed thread in multi-account setup -> ignore creator ID for fallback steps
             effective_cid = None;
         }
     }
@@ -513,7 +509,7 @@ mod tests {
             &known,
             Some(2_604_800),
             Some("cid-1"),
-            false,
+            true,
             2_010_000,
             Some("acc-2"),
             &[],
@@ -524,6 +520,32 @@ mod tests {
                 account_id: "acc-1".to_string(),
                 new_anchor: Some(2_604_800),
                 bind_codex_account_id: None,
+            }
+        );
+    }
+
+    #[test]
+    fn stale_forked_thread_of_expired_owner_does_not_hijack_expired_owner() {
+        let known = vec![
+            id_cid("acc-1", Some(2_000_000), 1_900_000, "cid-1"),
+            id_cid("acc-2", Some(2_005_000), 1_950_000, "cid-2"),
+        ];
+        // Stale/forked thread originally created by cid-1, resumed under another account with anchor 2_604_800
+        // after acc-1 expired -> must NOT assign 2_604_800 to acc-1 in Step 3 or Step 5.
+        let d = route_record(
+            &known,
+            Some(2_604_800),
+            Some("cid-1"),
+            false,
+            2_010_000,
+            Some("acc-2"),
+            &[],
+        );
+        assert_eq!(
+            d,
+            RouteDecision::NewAccount {
+                anchor: 2_604_800,
+                codex_account_id: None,
             }
         );
     }
