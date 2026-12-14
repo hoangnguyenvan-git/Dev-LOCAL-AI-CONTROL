@@ -2,6 +2,12 @@
 
 Tất cả các thay đổi quan trọng của **Quota Pulse (`ai-quota-monitor`)** được ghi lại tại đây.
 
+## [0.1.9] - 2026-12-14
+
+### Sửa lỗi & Cải tiến kiến trúc
+- **Định tuyến Identity-First (`route_record`):** Phiên Codex mới tạo không fork có `creator_account_id` được định tuyến thẳng về đúng tài khoản chủ **trước** bước so khớp `weekly_anchor` (vẫn có lớp bảo vệ khi đổi tài khoản nhanh trong 10 phút sang một `codex_account_id` khác đã xác thực), ngăn chặn triệt để tình trạng tài khoản giữ nhầm `weekly_anchor` nuốt mất log mới của tài khoản khác.
+- **Chặn đoán mò rollover trên thread cũ (`route_record` & `merge_orphan_auto_accounts`):** Không tự ý gán mốc tuần mới của thread resume/fork sang một tài khoản đã định danh `codex_account_id` khác chỉ vì mốc cũ của tài khoản đó đã hết hạn, đồng thời khóa cửa hậu gộp nhầm từ thread cũ trong `merge_orphan_auto_accounts`.
+
 ## [0.1.8] - 2026-12-06
 
 ### Sửa lỗi

@@ -123,6 +123,42 @@ pub fn route_record(
         };
     };
 
+    // 1b. Identity-First: a fresh non-forked session with a known codex_account_id
+    // belongs to its creator account unless another confirmed codex_account_id already owns
+    // this exact unexpired anchor (e.g., rapid account switch within the fresh window).
+    if session_is_fresh_non_forked {
+        if let Some(cid) = session_codex_account_id {
+            if let Some(k) = known
+                .iter()
+                .find(|k| k.codex_account_id.as_deref() == Some(cid))
+            {
+                let owned_by_other_confirmed_cid = known.iter().any(|other| {
+                    other.account_id != k.account_id
+                        && other.codex_account_id.is_some()
+                        && other.codex_account_id.as_deref() != Some(cid)
+                        && other
+                            .weekly_anchor
+                            .map(|a| {
+                                a + ANCHOR_TOLERANCE_SECS > captured_unix
+                                    && (a - w).abs() <= ANCHOR_TOLERANCE_SECS
+                            })
+                            .unwrap_or(false)
+                });
+                if !owned_by_other_confirmed_cid {
+                    let next_anchor = match k.weekly_anchor {
+                        Some(a) if w < a - ANCHOR_TOLERANCE_SECS => None,
+                        _ => Some(w),
+                    };
+                    return RouteDecision::Existing {
+                        account_id: k.account_id.clone(),
+                        new_anchor: next_anchor,
+                        bind_codex_account_id: None,
+                    };
+                }
+            }
+        }
+    }
+
     // 2. Match existing account whose weekly anchor is within tolerance
     let matching: Vec<&KnownIdentity> = known
         .iter()
@@ -220,13 +256,18 @@ pub fn route_record(
         };
     }
 
-    // 5. Natural weekly rollover: an account whose previous anchor has expired
+    // 5. Natural weekly rollover: an account whose previous anchor has expired.
+    // Never guess rollover onto a codex_account_id-bound account in a multi-account setup
+    // when effective_cid is unknown or belongs to another thread creator.
     let rolled_over: Vec<&KnownIdentity> = known
         .iter()
         .filter(|k| {
             k.weekly_anchor
                 .map(|a| a + ANCHOR_TOLERANCE_SECS <= captured_unix && w > a)
                 .unwrap_or(false)
+                && (k.codex_account_id.is_none()
+                    || known.len() == 1
+                    || (effective_cid.is_some() && k.codex_account_id.as_deref() == effective_cid))
                 && (effective_cid.is_none()
                     || k.codex_account_id.is_none()
                     || k.codex_account_id.as_deref() == effective_cid)
@@ -515,13 +556,13 @@ mod tests {
     }
 
     #[test]
-    fn resumed_thread_during_other_accounts_rollover_routes_to_expired_account() {
+    fn resumed_thread_does_not_hijack_other_expired_identified_account() {
         let known = vec![
             id_cid("acc-active", Some(2_500_000), 1_990_000, "cid-active"),
             id_cid("acc-expired", Some(1_900_000), 1_800_000, "cid-expired"),
         ];
-        // Incoming record at captured_unix = 2_000_000 comes from a thread forked from acc-active,
-        // while acc-expired has rolled over to 2_600_000 -> must route to acc-expired without stealing cid-active.
+        // Incoming record at captured_unix = 2_000_000 comes from a resumed thread forked from acc-active,
+        // while acc-expired has an expired anchor -> must NOT hijack acc-expired in multi-account setup.
         let d = route_record(
             &known,
             Some(2_600_000),
@@ -533,8 +574,61 @@ mod tests {
         );
         assert_eq!(
             d,
+            RouteDecision::NewAccount {
+                anchor: 2_600_000,
+                codex_account_id: None,
+            }
+        );
+    }
+
+    #[test]
+    fn fresh_non_forked_session_beats_unconfirmed_orphan_with_same_anchor() {
+        let known = vec![
+            id_cid("acc-real", Some(2_100_000), 1_900_000, "cid-real"),
+            id("acc-orphan-or-wrong", Some(2_600_000), 1_990_000),
+        ];
+        // Even if another account (without cid) currently holds anchor 2_600_000,
+        // a fresh non-forked session created by cid-real must route to acc-real.
+        let d = route_record(
+            &known,
+            Some(2_600_000),
+            Some("cid-real"),
+            true,
+            2_000_000,
+            Some("acc-orphan-or-wrong"),
+            &[],
+        );
+        assert_eq!(
+            d,
             RouteDecision::Existing {
-                account_id: "acc-expired".to_string(),
+                account_id: "acc-real".to_string(),
+                new_anchor: Some(2_600_000),
+                bind_codex_account_id: None,
+            }
+        );
+    }
+
+    #[test]
+    fn rapid_switch_within_fresh_window_respects_other_confirmed_cid_anchor() {
+        let known = vec![
+            id_cid("acc-a", Some(2_100_000), 1_900_000, "cid-a"),
+            id_cid("acc-b", Some(2_600_000), 1_990_000, "cid-b"),
+        ];
+        // User started a fresh session under acc-a, then switched to acc-b within 10 minutes;
+        // 2_600_000 is already owned by confirmed cid-b, so acc-a must not steal it.
+        let d = route_record(
+            &known,
+            Some(2_600_000),
+            Some("cid-a"),
+            true,
+            2_000_000,
+            Some("acc-a"),
+            &[],
+        );
+        assert_eq!(
+            d,
+            RouteDecision::Existing {
+                account_id: "acc-b".to_string(),
                 new_anchor: Some(2_600_000),
                 bind_codex_account_id: None,
             }

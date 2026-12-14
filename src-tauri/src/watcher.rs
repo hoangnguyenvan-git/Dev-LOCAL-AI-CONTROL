@@ -99,7 +99,6 @@ pub fn backfill_codex_account_ids(db: &DbState) -> Result<usize, String> {
 /// back into its true permanent `codex_account_id` owner when one of the orphan's local session logs
 /// belongs to that owner and the owner is eligible (unanchored, expired rollover, or matching anchor).
 pub fn merge_orphan_auto_accounts(db: &DbState) -> Result<usize, String> {
-    let now_unix = Utc::now().timestamp();
     let accounts = db.list_accounts()?;
     let mut cid_owners: HashMap<String, Account> = HashMap::new();
     for acc in &accounts {
@@ -176,7 +175,6 @@ pub fn merge_orphan_auto_accounts(db: &DbState) -> Result<usize, String> {
             let owner_eligible = is_fresh
                 || match (owner.weekly_anchor, orphan.weekly_anchor) {
                     (None, _) => true,
-                    (Some(oa), _) if oa + ANCHOR_TOLERANCE_SECS <= now_unix => true,
                     (Some(oa), Some(ora)) if (oa - ora).abs() <= ANCHOR_TOLERANCE_SECS => true,
                     _ => false,
                 };
@@ -949,21 +947,21 @@ mod tests {
         )
         .unwrap();
 
+        let ts1 = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
+        let ts2 = (Utc::now() + chrono::Duration::seconds(30))
+            .to_rfc3339_opts(SecondsFormat::Millis, true);
+
         let real_file = dir.join("real.jsonl");
         std::fs::write(
             &real_file,
             serde_json::json!({
-                "timestamp": "2026-12-01T08:14:01.000Z",
+                "timestamp": ts1,
                 "type": "session_meta",
                 "payload": { "creator_account_id": "cid-anhduy" }
             })
             .to_string(),
         )
         .unwrap();
-
-        let ts1 = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
-        let ts2 = (Utc::now() + chrono::Duration::seconds(30))
-            .to_rfc3339_opts(SecondsFormat::Millis, true);
 
         db.insert_parsed_snapshots(
             &orphan.id,
@@ -1263,6 +1261,92 @@ mod tests {
         assert_eq!(statuses.len(), 1);
         assert_eq!(statuses[0].account.id, owner.id);
         assert_eq!(statuses[0].account.weekly_anchor, Some(owner_anchor));
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn does_not_merge_orphan_into_expired_owner_from_stale_resumed_thread() {
+        let dir = temp_dir("no_merge_stale_resume");
+        let db = DbState::open(&dir.join("test.db")).unwrap();
+        let now = Utc::now().timestamp();
+
+        let owner_expired = db
+            .add_account(
+                "Anhduyy1212@gmail.com".to_string(),
+                "codex".to_string(),
+                "codex_home".to_string(),
+                Some(r"C:\Users\demo\.codex".to_string()),
+                "#F59E0B".to_string(),
+            )
+            .unwrap();
+        db.set_account_identity(
+            &owner_expired.id,
+            Some(now - 3_600),
+            Some("plus".to_string()),
+            None,
+            Some("cid-anhduy".to_string()),
+        )
+        .unwrap();
+
+        let new_anchor = now + 550_000;
+        let orphan = db
+            .add_account(
+                "Codex PLUS #5 · reset T6 13:03".to_string(),
+                "codex".to_string(),
+                "codex_home".to_string(),
+                Some(r"C:\Users\demo\.codex".to_string()),
+                "#10B981".to_string(),
+            )
+            .unwrap();
+        db.set_auto_label(&orphan.id, true).unwrap();
+        db.set_account_identity(
+            &orphan.id,
+            Some(new_anchor),
+            Some("plus".to_string()),
+            None,
+            None,
+        )
+        .unwrap();
+
+        // Stale session created 2 days ago (not fresh), resumed under a different account
+        let stale_created = (Utc::now() - chrono::Duration::days(2))
+            .to_rfc3339_opts(SecondsFormat::Millis, true);
+        let snap_ts = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
+
+        let stale_file = dir.join("stale_resume.jsonl");
+        std::fs::write(
+            &stale_file,
+            serde_json::json!({
+                "timestamp": stale_created,
+                "type": "session_meta",
+                "payload": { "creator_account_id": "cid-anhduy" }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        db.insert_parsed_snapshots(
+            &orphan.id,
+            &stale_file.to_string_lossy(),
+            &[ParsedRateLimits {
+                captured_at: snap_ts,
+                plan_type: Some("plus".to_string()),
+                windows: vec![ParsedRateWindow {
+                    window: "weekly".to_string(),
+                    used_percent: 4.0,
+                    window_minutes: Some(10080),
+                    resets_at: new_anchor,
+                }],
+            }],
+        )
+        .unwrap();
+
+        let merged = merge_orphan_auto_accounts(&db).unwrap();
+        assert_eq!(merged, 0);
+
+        let statuses = db.get_latest_statuses().unwrap();
+        assert_eq!(statuses.len(), 2);
 
         let _ = std::fs::remove_dir_all(dir);
     }
